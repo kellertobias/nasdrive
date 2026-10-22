@@ -75,6 +75,7 @@ jobs:
       - run: cd web && npx tsc --noEmit
       - run: cd web && npx vite build
       - run: cd web && npm test
+      - run: node --test scripts/tests/deploy-nas.test.mjs
 
   docker:
     name: Docker Build & Push
@@ -166,40 +167,16 @@ jobs:
         run: npx semantic-release --no-ci
 
   update-nas-image:
-    name: Update NAS image
+    name: Deploy and verify NASDrive
     runs-on: ubuntu-latest
     needs: [docker]
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/live'
+    concurrency:
+      group: nasdrive-deployment
+      cancel-in-progress: false
     steps:
-      - name: Export CI environment
-        run: |
-          echo "IMAGE_PREFIX=$IMAGE_PREFIX" >> "$GITHUB_ENV"
-          echo "REGISTRY_HOST=$REGISTRY_HOST" >> "$GITHUB_ENV"
-          echo "NAS_CONTROL_PULL_IMAGE_URL=$NAS_CONTROL_PULL_IMAGE_URL" >> "$GITHUB_ENV"
-      - name: Update NAS image
-        run: |
-          IMAGE="${REGISTRY_HOST}/${IMAGE_PREFIX}:latest"
-          BODY="$(mktemp)"
-
-          echo "NAS update endpoint: ${NAS_CONTROL_PULL_IMAGE_URL:-<missing>}"
-          echo "NAS update image: $IMAGE"
-          echo "IMAGE_PREFIX=${IMAGE_PREFIX:-<missing>}"
-          echo "REGISTRY_HOST=${REGISTRY_HOST:-<missing>}"
-
-          STATUS="$(
-            curl -sS \
-              -o "$BODY" \
-              -w "%{http_code}" \
-              -X POST "$NAS_CONTROL_PULL_IMAGE_URL" \
-              -H 'Content-Type: application/json' \
-              --data "{\"image\":\"$IMAGE\"}"
-          )"
-
-          echo "NAS update status: $STATUS"
-          echo "NAS update response:"
-          cat "$BODY"
-          echo
-
-          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
-            exit 1
-          fi
+      - uses: actions/checkout@v4
+      - name: Pull, redeploy, and verify running build
+        env:
+          NASDRIVE_HEALTH_URL: ${{ vars.NASDRIVE_HEALTH_URL }}
+        run: node scripts/deploy-nas.mjs

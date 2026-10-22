@@ -6,6 +6,7 @@ mod config;
 mod crypto;
 mod db;
 mod fs;
+mod health;
 mod sftp;
 mod shares;
 mod state;
@@ -385,7 +386,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Health check
     let health = Router::new()
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(health::check))
         .route("/api/auth/config", get(auth::local::auth_config));
 
     // @tour s3-api:10 Mounted outside the session stack

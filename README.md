@@ -72,7 +72,7 @@ Prebuilt images are published to the GitHub Container Registry:
 docker pull ghcr.io/kellertobias/nasdrive:latest
 ```
 
-The Forgejo pipeline continues to publish the fixed `nasfiles` image name used by the hosted deployment; that name is unchanged.
+The Forgejo pipeline continues to publish the fixed `nasfiles` image name used by the hosted deployment; that name is unchanged. See [verified NAS deployment](docs/deployment.md) for automatic redeployment and running-build verification.
 
 ## Features
 
