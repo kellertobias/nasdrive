@@ -1,3 +1,9 @@
+## [1.4.5](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.4...v1.4.5) (2026-10-22)
+
+### Bug Fixes
+
+* resolve TLS audit failures and release self-cancellation ([1b7ea82](https://git.tokenet.de/opensource/nasfiles/commit/1b7ea82e9f657cd7f21260338869f578bd099083))
+
 ## [1.4.4](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.3...v1.4.4) (2026-10-22)
 
 ### Bug Fixes
