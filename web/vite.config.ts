@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { markdownCompatibility } from './build/markdown-compat.ts'
 import tailwindcss from '@tailwindcss/vite'
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
 
 export default defineConfig({
   plugins: [
+    markdownCompatibility(),
     TanStackRouterVite({
       routesDirectory: './src/routes',
       generatedRouteTree: './src/routeTree.gen.ts',
@@ -13,6 +15,7 @@ export default defineConfig({
     tailwindcss(),
   ],
   build: {
+    target: ['es2020', 'safari15'],
     rollupOptions: {
       output: {
         // Keep the framework in its own long-lived chunk so an app-code change

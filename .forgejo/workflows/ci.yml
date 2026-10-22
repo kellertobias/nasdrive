@@ -74,6 +74,7 @@ jobs:
       - run: cd web && npm audit --omit=dev || true
       - run: cd web && npx tsc --noEmit
       - run: cd web && npx vite build
+      - run: cd web && npm test
 
   docker:
     name: Docker Build & Push
