@@ -79,7 +79,7 @@ jobs:
   docker:
     name: Docker Build & Push
     runs-on: ubuntu-latest
-    needs: [check, test, frontend]
+    needs: [check, test, deny, frontend]
     steps:
       - name: Export CI environment
         run: |
