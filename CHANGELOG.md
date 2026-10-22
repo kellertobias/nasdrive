@@ -1,3 +1,9 @@
+## [1.4.6](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.5...v1.4.6) (2026-10-22)
+
+### Bug Fixes
+
+* **ci:** redeploy NASDrive and verify the running build ([1d6d1d7](https://git.tokenet.de/opensource/nasfiles/commit/1d6d1d72cfb92bb0dc2e11480c2a9fdc35e60287))
+
 ## [1.4.5](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.4...v1.4.5) (2026-10-22)
 
 ### Bug Fixes
