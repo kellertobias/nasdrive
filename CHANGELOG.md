@@ -1,3 +1,9 @@
+## [1.4.4](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.3...v1.4.4) (2026-10-22)
+
+### Bug Fixes
+
+* support older Safari when opening public shares ([55c7eb4](https://git.tokenet.de/opensource/nasfiles/commit/55c7eb4822df11f39537453cb8fed4f8e8ca0169))
+
 ## [1.4.3](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.2...v1.4.3) (2026-10-12)
 
 ### Bug Fixes
