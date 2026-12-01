@@ -4,7 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 use super::{
     auth::{S3Auth, S3Principal},
@@ -16,10 +16,8 @@ pub async fn list_buckets(State(state): State<AppState>, S3Auth(principal): S3Au
     match &principal {
         S3Principal::UserToken { user_id, user } => {
             let roots = crate::fs::roots::visible_roots(&state.config, user);
-            let buckets: Vec<(String, i64)> = roots
-                .into_iter()
-                .map(|r| (r.key, chrono::Utc::now().timestamp_millis()))
-                .collect();
+            let buckets: Vec<(String, i64)> =
+                roots.into_iter().map(|r| (r.key, now_ms())).collect();
             let body = xml::list_buckets_xml(user_id, &user.display_name, &buckets);
             (StatusCode::OK, [("content-type", "application/xml")], body).into_response()
         }

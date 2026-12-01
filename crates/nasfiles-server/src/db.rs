@@ -48,7 +48,11 @@ pub async fn run_migrations(pool: &AnyPool) -> anyhow::Result<()> {
 
     for migration_sql in migrations {
         for statement in migration_statements(migration_sql) {
-            if let Err(e) = sqlx::query(&statement).execute(pool).await {
+            // Only statements from the migration files embedded above reach this query.
+            let result = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+                .execute(pool)
+                .await;
+            if let Err(e) = result {
                 if is_idempotent_migration_error(&e) {
                     tracing::debug!("Migration statement already applied, continuing: {e}");
                 } else {

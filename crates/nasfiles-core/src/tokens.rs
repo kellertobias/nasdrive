@@ -43,7 +43,7 @@ pub fn create_bearer_token(
     share_id: &str,
     ttl_seconds: i64,
 ) -> anyhow::Result<String> {
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let exp = now + ttl_seconds;
     let payload = format!("{share_id}:{now}:{exp}");
 
@@ -95,7 +95,7 @@ pub fn verify_bearer_token(secret: &[u8], token: &str) -> anyhow::Result<(String
         .map_err(|_| anyhow::anyhow!("invalid exp in bearer"))?;
 
     // Check expiry
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     if now > exp {
         anyhow::bail!("bearer token expired");
     }

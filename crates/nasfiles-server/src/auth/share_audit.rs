@@ -1,6 +1,6 @@
 #![allow(clippy::collapsible_if)]
 use crate::config;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use openidconnect::{OAuth2TokenResponse, RefreshToken};
 use serde_json::Value;
 
@@ -230,7 +230,7 @@ pub fn spawn_daily_share_audit(state: AppState) -> tokio::task::JoinHandle<()> {
                 .await;
 
                 if let Ok(shares) = active_shares {
-                    let now = chrono::Utc::now().timestamp_millis();
+                    let now = now_ms();
 
                     // Group shares by root_key so each root's grace check runs once.
                     let mut roots: std::collections::HashMap<String, Vec<String>> =
@@ -305,7 +305,7 @@ pub fn spawn_daily_share_audit(state: AppState) -> tokio::task::JoinHandle<()> {
 /// its revocation is recent history, not clutter — until that expiry itself
 /// passes the two-week grace period.
 async fn cleanup_stale_shares(pool: &sqlx::AnyPool) {
-    let cutoff = chrono::Utc::now().timestamp_millis() - STALE_SHARE_GRACE_MS;
+    let cutoff = now_ms() - STALE_SHARE_GRACE_MS;
 
     let stale_ids: Result<Vec<(String,)>, sqlx::Error> = sqlx::query_as(
         r#"
@@ -335,7 +335,7 @@ async fn cleanup_stale_shares(pool: &sqlx::AnyPool) {
 }
 
 async fn cleanup_startup_stale_shares(pool: &sqlx::AnyPool) {
-    let cutoff = chrono::Utc::now().timestamp_millis() - STALE_SHARE_GRACE_MS;
+    let cutoff = now_ms() - STALE_SHARE_GRACE_MS;
 
     let stale_ids: Result<Vec<(String,)>, sqlx::Error> = sqlx::query_as(
         r#"
@@ -390,7 +390,7 @@ async fn delete_share_ids(pool: &sqlx::AnyPool, stale_ids: &[String], reason: &s
 }
 
 async fn cleanup_stale_access_logs(pool: &sqlx::AnyPool) {
-    let cutoff = chrono::Utc::now().timestamp_millis() - ACCESS_LOG_RETENTION_MS;
+    let cutoff = now_ms() - ACCESS_LOG_RETENTION_MS;
 
     match sqlx::query(
         r#"
@@ -518,7 +518,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn removes_shares_expired_more_than_two_weeks_ago_regardless_of_revocation() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(
             &pool,
@@ -544,7 +544,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn removes_shares_revoked_more_than_two_weeks_ago_with_no_expiry() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(
             &pool,
@@ -572,7 +572,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn keeps_revoked_shares_whose_original_expiry_is_still_in_the_future() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(
             &pool,
@@ -593,7 +593,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn deleting_a_share_also_deletes_its_dependent_rows() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(&pool, "stale", Some(now - 30 * DAY_MS), None).await;
         sqlx::query("INSERT INTO share_access_log (share_id) VALUES ($1)")
@@ -629,7 +629,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn startup_migration_uses_last_access_for_revoked_shares_without_expiry() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(&pool, "recently-accessed", None, Some(now - 30 * DAY_MS)).await;
         insert_access_log(&pool, "recent", "recently-accessed", now - DAY_MS).await;
@@ -644,7 +644,7 @@ mod cleanup_tests {
     #[tokio::test]
     async fn removes_access_logs_for_missing_shares_and_entries_older_than_eight_weeks() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
 
         insert_share(&pool, "kept-share", None, None).await;
         insert_access_log(&pool, "fresh", "kept-share", now - DAY_MS).await;

@@ -47,13 +47,6 @@ impl GalleryAssetKind {
             Self::Preview => GALLERY_PREVIEW_WIDTH,
         }
     }
-
-    fn ready_column(self) -> &'static str {
-        match self {
-            Self::Thumbnail => "thumbnail_ready",
-            Self::Preview => "preview_ready",
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -686,11 +679,15 @@ async fn mark_gallery_asset_ready(
     asset_kind: GalleryAssetKind,
 ) -> anyhow::Result<()> {
     let now = now_ms();
-    let query = format!(
-        "UPDATE share_gallery_items SET {} = TRUE, error = NULL, updated_at = $1 WHERE share_id = $2 AND id = $3",
-        asset_kind.ready_column()
-    );
-    sqlx::query(&query)
+    let query = match asset_kind {
+        GalleryAssetKind::Thumbnail => {
+            "UPDATE share_gallery_items SET thumbnail_ready = TRUE, error = NULL, updated_at = $1 WHERE share_id = $2 AND id = $3"
+        }
+        GalleryAssetKind::Preview => {
+            "UPDATE share_gallery_items SET preview_ready = TRUE, error = NULL, updated_at = $1 WHERE share_id = $2 AND id = $3"
+        }
+    };
+    sqlx::query(query)
         .bind(now)
         .bind(share_id)
         .bind(item_id)
@@ -722,12 +719,7 @@ async fn load_gallery_items(
     share_id: &str,
     selected_only: bool,
 ) -> anyhow::Result<Vec<GalleryItem>> {
-    let filter = if selected_only {
-        "AND COALESCE(f.marked, FALSE)"
-    } else {
-        ""
-    };
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(
         "SELECT i.id, i.relative_path, i.filename, i.sequence, i.source_mtime_ms, i.source_size, \
          i.width, i.height, i.captured_at, i.mime_type, \
          CASE WHEN i.thumbnail_ready THEN 1 ELSE 0 END AS thumbnail_ready, \
@@ -735,9 +727,10 @@ async fn load_gallery_items(
          i.error, CASE WHEN COALESCE(f.marked, FALSE) THEN 1 ELSE 0 END AS marked, f.note \
          FROM share_gallery_items i \
          LEFT JOIN share_gallery_feedback f ON f.share_id = i.share_id AND f.item_id = i.id \
-         WHERE i.share_id = $1 {filter} ORDER BY i.sequence"
-    ))
+         WHERE i.share_id = $1 AND (NOT $2 OR COALESCE(f.marked, FALSE)) ORDER BY i.sequence",
+    )
     .bind(share_id)
+    .bind(selected_only)
     .fetch_all(&state.pool)
     .await?;
 
@@ -817,9 +810,23 @@ fn verify_gallery_bearer_with_query(
 }
 
 fn parse_exif_datetime(value: &str) -> Option<i64> {
-    chrono::NaiveDateTime::parse_from_str(value.trim(), "%Y:%m:%d %H:%M:%S")
-        .ok()
-        .map(|dt| dt.and_utc().timestamp_millis())
+    let value = value.trim();
+    let normalized;
+    let (value, extra_second) = match value.strip_suffix(":60") {
+        Some(prefix) => {
+            normalized = format!("{prefix}:59");
+            (normalized.as_str(), 1)
+        }
+        None => (value, 0),
+    };
+    time::PrimitiveDateTime::parse(
+        value,
+        time::macros::format_description!(
+            "[year]:[month padding:none]:[day padding:none] [hour padding:none]:[minute padding:none]:[second padding:none]"
+        ),
+    )
+    .ok()
+    .map(|dt| (dt.assume_utc().unix_timestamp() + extra_second) * 1_000)
 }
 
 fn internal_error() -> Response {
@@ -828,4 +835,58 @@ fn internal_error() -> Response {
         Json(serde_json::json!({"error": "internal error"})),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exif_capture_time_is_parsed_as_utc() {
+        assert_eq!(parse_exif_datetime(" 1970:1:2 0:0:1 "), Some(86_401_000));
+        assert_eq!(parse_exif_datetime("1969:12:31 23:59:59"), Some(-1_000));
+        assert_eq!(parse_exif_datetime("1970:01:01 00:00:60"), Some(60_000));
+        assert_eq!(parse_exif_datetime("2026:02:29 00:00:00"), None);
+    }
+
+    #[tokio::test]
+    async fn gallery_keeps_asset_and_feedback_flags_independent() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}/gallery.db?mode=rwc",
+            directory.path().display()
+        );
+        let pool = crate::db::create_pool(&url).await?;
+        crate::db::run_migrations(&pool).await?;
+        let state = AppState::new(crate::config::test_config(), pool)?;
+        for statement in [
+            "INSERT INTO users (id, external_id, username, display_name, created_at, last_login_at)
+             VALUES ('owner', 'owner', 'owner', 'Owner', 0, 0)",
+            "INSERT INTO shares (id, token_hash, owner_user_id, root_kind, root_key, relative_path, is_directory, target_kind, created_at)
+             VALUES ('share', 'hash', 'owner', 'common', 'photos', '', TRUE, 'public', 0)",
+            "INSERT INTO share_gallery_items (id, share_id, relative_path, filename, sequence, source_mtime_ms, source_size, error, created_at, updated_at)
+             VALUES ('a', 'share', 'a.jpg', 'a.jpg', 1, 0, 1, 'old error', 0, 0),
+                    ('b', 'share', 'b.jpg', 'b.jpg', 2, 0, 1, NULL, 0, 0)",
+            "INSERT INTO share_gallery_feedback (share_id, item_id, marked, updated_at)
+             VALUES ('share', 'a', TRUE, 0)",
+        ] {
+            sqlx::query(statement).execute(&state.pool).await?;
+        }
+        crate::db::run_migrations(&state.pool).await?;
+        mark_gallery_asset_ready(&state, "share", "a", GalleryAssetKind::Thumbnail).await?;
+        mark_gallery_asset_ready(&state, "share", "b", GalleryAssetKind::Preview).await?;
+
+        let all = load_gallery_items(&state, "share", false).await?;
+        assert_eq!(
+            all.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(all[0].thumbnail_ready && !all[0].preview_ready && all[0].error.is_none());
+        assert!(!all[1].thumbnail_ready && all[1].preview_ready && !all[1].marked);
+
+        let selected = load_gallery_items(&state, "share", true).await?;
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].id, "a");
+        Ok(())
+    }
 }

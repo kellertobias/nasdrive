@@ -15,9 +15,17 @@ use nasfiles_core::models::AuthUser;
 
 use super::ops::{FileOpError, TransferOperation};
 
-const FILE_JOB_COLUMNS: &str = "id, owner_user_id, owner_user_json, operation, source_root, dest_root, \
-    dest_path, paths_json, status, total_bytes, transferred_bytes, total_entries, completed_entries, \
-    error, created_at, updated_at, finished_at, CASE WHEN cancel_requested THEN 1 ELSE 0 END AS cancel_requested_int";
+macro_rules! select_file_jobs {
+    ($condition:literal) => {
+        concat!(
+            "SELECT id, owner_user_id, owner_user_json, operation, source_root, dest_root, \
+             dest_path, paths_json, status, total_bytes, transferred_bytes, total_entries, completed_entries, \
+             error, created_at, updated_at, finished_at, CASE WHEN cancel_requested THEN 1 ELSE 0 END AS cancel_requested_int \
+             FROM file_operation_jobs WHERE ",
+            $condition
+        )
+    };
+}
 
 #[derive(Clone)]
 pub struct FileJobStore {
@@ -116,8 +124,8 @@ impl FileJobStore {
     }
 
     pub async fn list_for_user(&self, user_id: &str) -> Result<Vec<FileJob>, FileOpError> {
-        let rows = sqlx::query(&format!(
-            "SELECT {FILE_JOB_COLUMNS} FROM file_operation_jobs WHERE owner_user_id = $1 ORDER BY created_at DESC"
+        let rows = sqlx::query(select_file_jobs!(
+            "owner_user_id = $1 ORDER BY created_at DESC"
         ))
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -261,25 +269,21 @@ impl FileJobStore {
     }
 
     async fn get(&self, id: &str) -> Result<Option<FileJob>, FileOpError> {
-        let row = sqlx::query(&format!(
-            "SELECT {FILE_JOB_COLUMNS} FROM file_operation_jobs WHERE id = $1"
-        ))
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db_error)?;
+        let row = sqlx::query(select_file_jobs!("id = $1"))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
         row.map(FileJob::from_row).transpose()
     }
 
     async fn get_for_user(&self, id: &str, user_id: &str) -> Result<Option<FileJob>, FileOpError> {
-        let row = sqlx::query(&format!(
-            "SELECT {FILE_JOB_COLUMNS} FROM file_operation_jobs WHERE id = $1 AND owner_user_id = $2"
-        ))
-        .bind(id)
-        .bind(user_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db_error)?;
+        let row = sqlx::query(select_file_jobs!("id = $1 AND owner_user_id = $2"))
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_error)?;
         row.map(FileJob::from_row).transpose()
     }
 

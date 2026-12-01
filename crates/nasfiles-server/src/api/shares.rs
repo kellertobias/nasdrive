@@ -11,7 +11,7 @@ use crate::shares::{
     audit, create,
     model::{CreateShareRequest, UpdateShareRequest},
 };
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 // @tour share-management:40 The HTTP handler
 // It extracts `CurrentUser(user)` — share creation is always authenticated — and delegates
@@ -315,7 +315,7 @@ pub async fn revoke_share(
     CurrentUser(user): CurrentUser,
     Path(share_id): Path<String>,
 ) -> impl IntoResponse {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     let result = sqlx::query(
         r#"UPDATE shares SET revoked_at = $1, revoke_reason = 'manual', revoke_source = 'manual'

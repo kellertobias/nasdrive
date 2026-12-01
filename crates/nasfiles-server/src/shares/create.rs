@@ -5,6 +5,7 @@ use sqlx::AnyPool;
 use super::model::{CreateShareRequest, Share, ShareType, TargetKind};
 use crate::config::AppConfig;
 use crate::fs::roots;
+use crate::state::now_ms;
 
 // @tour share-management:65 Raw tokens ARE stored, in display_token
 // `tokens::hash_token`'s doc comment promises the raw token is never stored, and the
@@ -104,7 +105,7 @@ pub async fn create_share(
     };
 
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let expires_at = request.expires_in.map(|secs| now + secs * 1000);
 
     // Insert into database

@@ -1,3 +1,4 @@
+use crate::state::now_ms;
 use sqlx::AnyPool;
 
 /// Log an access event for a share.
@@ -12,7 +13,7 @@ pub async fn log_access(
     path: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     sqlx::query(
         r#"INSERT INTO share_access_log (id, share_id, occurred_at, ip, user_agent, action, path)

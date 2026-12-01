@@ -1,6 +1,6 @@
 #![allow(clippy::collapsible_if)]
 use crate::config;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use nasfiles_core::models::AuthUser;
 use openidconnect::{OAuth2TokenResponse, RefreshToken};
 use serde_json::Value;
@@ -35,7 +35,7 @@ pub async fn maybe_refresh_groups(
         .await
         .unwrap_or(Some(0))
         .unwrap_or(0);
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     if admission_verified && now - refreshed_at < interval as i64 {
         return Ok(user);
@@ -234,7 +234,7 @@ pub async fn maybe_refresh_groups(
             continue;
         }
 
-        let revoked_at = chrono::Utc::now().timestamp_millis();
+        let revoked_at = now_ms();
         let _ = sqlx::query(
             "UPDATE shares SET revoked_at = $1, revoke_reason = $2, revoke_source = $3
              WHERE owner_user_id = $4 AND root_key = $5 AND revoked_at IS NULL",

@@ -80,7 +80,7 @@ fn cache_control(path: &str) -> &'static str {
 /// instead of generic app boilerplate.
 mod og {
     use crate::shares::access;
-    use crate::state::AppState;
+    use crate::state::{AppState, now_ms};
 
     pub struct Context {
         pub title: String,
@@ -113,7 +113,7 @@ mod og {
             return not_a_share(app_icon, url);
         };
 
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         let is_expired =
             share.revoked_at.is_some() || share.expires_at.is_some_and(|exp| now > exp);
 
@@ -123,8 +123,10 @@ mod og {
                     "Share expired {}. Please ask the author to extend it or send a new link.",
                     format_expiry(ms)
                 ),
-                None => "This share is no longer available. Please ask the author to send a new link."
-                    .to_string(),
+                None => {
+                    "This share is no longer available. Please ask the author to send a new link."
+                        .to_string()
+                }
             };
             return Context {
                 title: "Share is expired".to_string(),
@@ -183,8 +185,14 @@ mod og {
     }
 
     fn format_expiry(timestamp_ms: i64) -> String {
-        chrono::DateTime::from_timestamp_millis(timestamp_ms)
-            .map(|dt| dt.format("%b %-d, %Y at %H:%M UTC").to_string())
+        time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(timestamp_ms) * 1_000_000)
+            .ok()
+            .and_then(|dt| {
+                dt.format(time::macros::format_description!(
+                    "[month repr:short] [day padding:none], [year] at [hour]:[minute] UTC"
+                ))
+                .ok()
+            })
             .unwrap_or_else(|| "soon".to_string())
     }
 

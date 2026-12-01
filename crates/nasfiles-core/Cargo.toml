@@ -14,7 +14,7 @@ base64ct = { workspace = true }
 rand = { workspace = true }
 hmac = { workspace = true }
 uuid = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 hex = "0.4"
 
 [dev-dependencies]

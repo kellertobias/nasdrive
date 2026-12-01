@@ -7,7 +7,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::CurrentUser;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use nasfiles_core::tokens;
 
 #[derive(Serialize)]
@@ -114,7 +114,7 @@ pub async fn create_token(
     // secret_key: 32 random bytes base64url-encoded
     let secret_key = tokens::generate_share_token(32);
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let expires_at = body.expires_in.map(|s| now + s * 1000);
 
     let encrypted_secret =
@@ -176,7 +176,7 @@ pub async fn renew_token(
             .into_response();
     }
 
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = now_ms();
 
     // Fetch current expiry to add on top of it (or now if expired)
     let current_expires: Option<i64> = sqlx::query_scalar(
@@ -224,7 +224,7 @@ pub async fn revoke_token(
     CurrentUser(user): CurrentUser,
     Path(token_id): Path<String>,
 ) -> impl IntoResponse {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     let rows_affected = sqlx::query(
         "UPDATE user_api_tokens SET revoked_at = $1 \

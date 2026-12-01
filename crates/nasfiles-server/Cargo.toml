@@ -21,11 +21,11 @@ tower-http = { version = "0.6", features = ["cors", "trace", "set-header", "comp
 
 # Sessions
 async-trait = "0.1"
-tower-sessions = "0.14"
-tower-sessions-sqlx-store = { version = "0.15", features = ["sqlite", "postgres"] }
+tower-sessions = "0.15"
+tower-sessions-sqlx-store = { version = "0.16", features = ["sqlite", "postgres"] }
 
 # Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "postgres"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "any", "sqlite", "postgres"] }
 
 # Auth
 openidconnect = "4"
@@ -36,7 +36,7 @@ totp-rs = { version = "5.7", features = ["otpauth"] }
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 # webauthn-rs uses openssl through transitive crates; vendoring avoids a system libssl-dev dependency in CI.
 openssl = { version = "0.10", features = ["vendored"] }
-russh = "0.61"
+russh = "0.65"
 russh-sftp = "2.3"
 
 # Serialization
@@ -54,7 +54,7 @@ md5 = "0.7"
 
 # IDs / time
 uuid = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true, features = ["formatting", "macros", "parsing"] }
 
 # Error handling
 thiserror = { workspace = true }

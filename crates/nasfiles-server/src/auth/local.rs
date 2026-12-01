@@ -32,7 +32,7 @@ use webauthn_rs::prelude::{
 
 use crate::auth::middleware::CurrentUser;
 use crate::config::{AppConfig, AuthMode};
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -1338,7 +1338,7 @@ fn build_totp(secret: &[u8], username: &str) -> Result<TOTP, Response> {
 /// window. Counters are scanned high-to-low so a code maps to a single counter
 /// even at a window boundary. The comparison is constant-time.
 fn matched_totp_step(totp: &TOTP, code: &str) -> Option<i64> {
-    matched_totp_step_at(totp, code, chrono::Utc::now().timestamp())
+    matched_totp_step_at(totp, code, time::OffsetDateTime::now_utc().unix_timestamp())
 }
 
 fn matched_totp_step_at(totp: &TOTP, code: &str, now_secs: i64) -> Option<i64> {
@@ -1893,10 +1893,6 @@ fn random_bytes(len: usize) -> Vec<u8> {
 
 fn random_token(len: usize) -> String {
     Base64UrlUnpadded::encode_string(&random_bytes(len))
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 fn generate_xkcd_password() -> String {

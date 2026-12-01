@@ -170,7 +170,8 @@ jobs:
     name: Deploy and verify NASDrive
     runs-on: ubuntu-latest
     needs: [docker]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/live'
+    # Immutable installations promote a verified digest through their owning stack.
+    if: vars.NASDRIVE_DEPLOYMENT_MODE != 'immutable' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/live')
     concurrency:
       group: nasdrive-deployment
       cancel-in-progress: false

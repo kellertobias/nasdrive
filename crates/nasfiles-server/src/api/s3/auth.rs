@@ -8,7 +8,11 @@ use sqlx::AnyPool;
 use std::collections::HashMap;
 use subtle::ConstantTimeEq;
 
-use crate::{config::AppConfig, shares::model::Share, state::AppState};
+use crate::{
+    config::AppConfig,
+    shares::model::Share,
+    state::{AppState, now_ms},
+};
 
 pub const S3_SERVICE: &str = "s3";
 
@@ -168,7 +172,7 @@ async fn verify_header_auth(
 
     // Reject requests with a timestamp more than 15 minutes off (replay attack prevention).
     let issued_secs = parse_datetime_secs(datetime).ok_or(S3AuthError::MissingCredentials)?;
-    if (chrono::Utc::now().timestamp() - issued_secs).unsigned_abs() > 900 {
+    if (time::OffsetDateTime::now_utc().unix_timestamp() - issued_secs).unsigned_abs() > 900 {
         return Err(S3AuthError::RequestTimeTooSkewed);
     }
 
@@ -232,7 +236,7 @@ async fn verify_presigned_auth(
     let date = &datetime[..8.min(datetime.len())];
 
     let issued_secs = parse_datetime_secs(&datetime).ok_or(S3AuthError::MissingCredentials)?;
-    if chrono::Utc::now().timestamp() > issued_secs + expires {
+    if time::OffsetDateTime::now_utc().unix_timestamp() > issued_secs + expires {
         return Err(S3AuthError::ExpiredCredential);
     }
 
@@ -281,7 +285,7 @@ pub async fn lookup_credential(
     access_key: &str,
     config: &AppConfig,
 ) -> Result<(String, S3Principal), S3AuthError> {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     // User API token
     #[derive(sqlx::FromRow)]
@@ -437,7 +441,7 @@ pub async fn load_user(
 }
 
 async fn update_last_used(pool: &AnyPool, access_key: &str) {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let _ = sqlx::query("UPDATE user_api_tokens SET last_used_at = $1 WHERE access_key = $2")
         .bind(now)
         .bind(access_key)
@@ -503,9 +507,21 @@ fn rebuild_query_without_sig(query: &str) -> String {
 }
 
 fn parse_datetime_secs(datetime: &str) -> Option<i64> {
-    chrono::NaiveDateTime::parse_from_str(datetime, "%Y%m%dT%H%M%SZ")
-        .ok()
-        .map(|dt| dt.and_utc().timestamp())
+    // Preserve the Unix-second interpretation of a signing date with a leap second.
+    let normalized;
+    let datetime = match datetime.strip_suffix("60Z") {
+        Some(prefix) => {
+            normalized = format!("{prefix}59Z");
+            normalized.as_str()
+        }
+        None => datetime,
+    };
+    time::PrimitiveDateTime::parse(
+        datetime,
+        time::macros::format_description!("[year][month][day]T[hour][minute][second]Z"),
+    )
+    .ok()
+    .map(|dt| dt.assume_utc().unix_timestamp())
 }
 
 #[cfg(test)]
@@ -513,6 +529,15 @@ mod tests {
     use super::*;
     use crate::config::test_config;
     use sqlx::any::AnyPoolOptions;
+
+    #[test]
+    fn parses_signing_timestamps_as_utc() {
+        assert_eq!(parse_datetime_secs("19700102T000001Z"), Some(86_401));
+        assert_eq!(parse_datetime_secs("20240229T120000Z"), Some(1_709_208_000));
+        assert_eq!(parse_datetime_secs("19700101T000060Z"), Some(59));
+        assert_eq!(parse_datetime_secs("20260229T120000Z"), None);
+        assert_eq!(parse_datetime_secs("20240229T120000+0000"), None);
+    }
 
     async fn pool_with_user_token(revoked: bool) -> AnyPool {
         sqlx::any::install_default_drivers();

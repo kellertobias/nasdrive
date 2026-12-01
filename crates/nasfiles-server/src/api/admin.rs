@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::auth::middleware::CurrentUser;
 use crate::fs::listing;
 use crate::shares::model::UpdateShareRequest;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 /// Middleware check: require admin.
 #[allow(clippy::result_large_err)]
@@ -52,7 +52,7 @@ pub async fn list_all_shares(
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
 
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = now_ms();
 
     let rows = sqlx::query_as::<_, ShareRow>(
         r#"

@@ -6,7 +6,7 @@ use axum::{
 };
 use tokio::io::AsyncWriteExt;
 
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 use super::{auth::S3Principal, etag::compute_etag, object::xml_error, resolve_bucket_path, xml};
 
@@ -33,7 +33,7 @@ pub async fn create_multipart_upload_inner(
 
     let upload_id = uuid::Uuid::new_v4().to_string();
     let principal_str = format_principal(principal);
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     if let Err(e) = sqlx::query(
         "INSERT INTO s3_multipart_uploads (upload_id, bucket, key, principal, created_at, part_count) \
@@ -460,7 +460,7 @@ fn format_principal(principal: &S3Principal) -> String {
 
 /// Cleanup abandoned multipart uploads older than 24 hours.
 pub async fn cleanup_abandoned(state: AppState) {
-    let cutoff = chrono::Utc::now().timestamp_millis() - 24 * 60 * 60 * 1000;
+    let cutoff = now_ms() - 24 * 60 * 60 * 1000;
 
     let rows = sqlx::query_as::<_, UploadRow>(
         "SELECT upload_id, principal FROM s3_multipart_uploads WHERE created_at < $1",

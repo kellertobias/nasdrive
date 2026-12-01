@@ -188,16 +188,18 @@ pub async fn head_object_inner(
         .first_raw()
         .unwrap_or("application/octet-stream")
         .to_string();
-    let last_modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| {
-            chrono::DateTime::<chrono::Utc>::from_timestamp(d.as_secs() as i64, 0)
-                .map(|dt| dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
+    let last_modified =
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .and_then(|secs| time::OffsetDateTime::from_unix_timestamp(secs).ok())
+            .and_then(|dt| {
+                dt.format(time::macros::format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        )).ok()
+            })
+            .unwrap_or_default();
 
     (
         StatusCode::OK,

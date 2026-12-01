@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::fs::{image_info, listing, media_info, ops, stream};
 use crate::shares::{access, audit, bearer, model::ShareAuthRequest};
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use crate::thumb::kind;
 use nasfiles_core::tokens;
 
@@ -728,7 +728,7 @@ pub async fn share_s3_credentials(
     let id = uuid::Uuid::new_v4().to_string();
     let access_key = format!("NASDRIVE{}", tokens::generate_share_token(12));
     let secret_key = tokens::generate_share_token(32);
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     // Credentials expire at share expiry or in 1 hour, whichever is sooner
     let one_hour = now + 3600 * 1000;

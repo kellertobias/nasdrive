@@ -193,7 +193,13 @@ pub fn list_parts_xml(bucket: &str, key: &str, upload_id: &str, parts: &[PartInf
 
 fn ms_to_iso8601(ms: i64) -> String {
     let secs = ms / 1000;
-    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
-        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S.000Z").to_string())
+    time::OffsetDateTime::from_unix_timestamp(secs)
+        .ok()
+        .and_then(|dt| {
+            dt.format(time::macros::format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second].000Z"
+            ))
+            .ok()
+        })
         .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string())
 }

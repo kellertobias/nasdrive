@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::state::now_ms;
 use nasfiles_core::models::FolderCaps;
 use sqlx::AnyPool;
 
@@ -23,7 +24,7 @@ pub async fn reconcile_authoritative_permissions(
     folder_permissions: &HashMap<String, FolderCaps>,
     source: &str,
 ) -> Result<(), sqlx::Error> {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     for (root_key, caps) in folder_permissions {
         if !caps.read && !caps.share {
@@ -172,7 +173,7 @@ mod tests {
     #[tokio::test]
     async fn restores_only_unexpired_permission_revocations() {
         let pool = test_pool().await;
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         insert_share(
             &pool,
             "restore",

@@ -1,3 +1,4 @@
+use crate::state::now_ms;
 use sqlx::AnyPool;
 
 // @tour comment Permission loss needs two consecutive sightings
@@ -33,7 +34,7 @@ pub async fn confirm_permission_loss(pool: &AnyPool, user_id: &str, root_key: &s
         return true;
     }
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let _ = sqlx::query(
         "INSERT INTO permission_loss_grace (user_id, root_key, first_seen_at) VALUES ($1, $2, $3)",
     )
@@ -49,13 +50,11 @@ pub async fn confirm_permission_loss(pool: &AnyPool, user_id: &str, root_key: &s
 /// stale grace record from an earlier transient loss doesn't linger and
 /// falsely confirm a later, unrelated loss.
 pub async fn clear_permission_loss_grace(pool: &AnyPool, user_id: &str, root_key: &str) {
-    let _ = sqlx::query(
-        "DELETE FROM permission_loss_grace WHERE user_id = $1 AND root_key = $2",
-    )
-    .bind(user_id)
-    .bind(root_key)
-    .execute(pool)
-    .await;
+    let _ = sqlx::query("DELETE FROM permission_loss_grace WHERE user_id = $1 AND root_key = $2")
+        .bind(user_id)
+        .bind(root_key)
+        .execute(pool)
+        .await;
 }
 
 #[cfg(test)]

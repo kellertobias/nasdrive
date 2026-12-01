@@ -18,7 +18,7 @@ use aes_gcm::{
 use base64ct::{Base64UrlUnpadded, Encoding};
 
 use crate::config::{self, AppConfig};
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 /// Helper to encrypt OIDC tokens for DB storage
 #[allow(deprecated)]
@@ -443,7 +443,7 @@ pub async fn callback(
     };
 
     // Upsert user in database
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let user_id = upsert_user(
         &state.pool,
         &external_id,

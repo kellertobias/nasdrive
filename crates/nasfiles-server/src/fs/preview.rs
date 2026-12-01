@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::state::now_ms;
 use axum::{
     Json,
     body::Body,
@@ -844,10 +845,6 @@ fn exit_status_to_string(status: ExitStatus) -> String {
         Some(code) => code.to_string(),
         None => "signal".to_string(),
     }
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 fn source_key(path: &Path) -> String {

@@ -8,7 +8,7 @@ use axum::{
 };
 
 use crate::shares::access;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use crate::thumb::{cache::ThumbnailRequest, kind, render, svg};
 
 const APP_ICON_BACKGROUND: [u8; 3] = [26, 26, 46];
@@ -34,7 +34,7 @@ pub async fn share_og_image(
         return image_response("image/jpeg", app_icon_bytes());
     };
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let is_expired = share.revoked_at.is_some() || share.expires_at.is_some_and(|exp| now > exp);
     if is_expired || share.password_hash.is_some() {
         return image_response("image/jpeg", app_icon_bytes());

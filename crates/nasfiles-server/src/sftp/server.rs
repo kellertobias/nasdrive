@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use nasfiles_core::models::{AuthUser, FolderCaps, Root};
 use openidconnect::{OAuth2TokenResponse, RefreshToken};
-use russh::server::{Auth, Msg, Server as _, Session};
+use russh::server::{
+    Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Server as _, Session, VerifiedPublicKey,
+};
 use russh::{Channel, ChannelId};
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version,
@@ -19,7 +21,7 @@ use tokio::sync::Mutex;
 
 use crate::fs::roots::{self, RequiredCap};
 use crate::sftp::keys::normalize_russh_public_key;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 use crate::{auth, config};
 
 const MAX_SFTP_READ_BYTES: usize = 4 * 1024 * 1024;
@@ -190,12 +192,12 @@ impl russh::server::Handler for SshSession {
     async fn auth_publickey_offered(
         &mut self,
         user: &str,
-        public_key: &russh::keys::ssh_key::PublicKey,
+        offer: PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
         if let Some(rejection) = self.auth_guard(user).await {
             return Ok(rejection);
         }
-        let normalized = normalize_russh_public_key(public_key)?;
+        let normalized = normalize_russh_public_key(offer.public_key)?;
         if public_key_can_authenticate(&self.state, user, &normalized.fingerprint).await? {
             tracing::info!(
                 user,
@@ -235,12 +237,12 @@ impl russh::server::Handler for SshSession {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &russh::keys::ssh_key::PublicKey,
+        verified: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         if let Some(rejection) = self.auth_guard(user).await {
             return Ok(rejection);
         }
-        let normalized = normalize_russh_public_key(public_key)?;
+        let normalized = normalize_russh_public_key(verified.public_key)?;
         let principal = resolve_principal(&self.state, user, &normalized.fingerprint).await?;
 
         match principal {
@@ -287,16 +289,17 @@ impl russh::server::Handler for SshSession {
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         tracing::info!(
             channel = %channel.id(),
             remote = ?self.remote_addr,
             "SFTP session channel opened"
         );
-        let mut clients = self.clients.lock().await;
-        clients.insert(channel.id(), channel);
-        Ok(true)
+        self.clients.lock().await.insert(channel.id(), channel);
+        reply.accept().await;
+        Ok(())
     }
 
     async fn channel_eof(
@@ -388,7 +391,7 @@ impl russh::server::Handler for SshSession {
             ),
         };
         let remote_ip = self.remote_addr.map(|a| a.ip().to_string());
-        let connected_at = chrono::Utc::now().timestamp_millis();
+        let connected_at = now_ms();
         let (bytes_read_counter, bytes_written_counter) = self
             .state
             .sftp_sessions
@@ -500,7 +503,7 @@ impl SftpSession {
             remote_addr,
             version: None,
             handles: HashMap::new(),
-            last_oidc_refresh_at: chrono::Utc::now().timestamp(),
+            last_oidc_refresh_at: time::OffsetDateTime::now_utc().unix_timestamp(),
             bytes_read_counter,
             bytes_written_counter,
         }
@@ -643,7 +646,7 @@ impl SftpSession {
         path: &str,
         cap: RequiredCap,
     ) -> Result<ResolvedPath, StatusCode> {
-        if chrono::Utc::now().timestamp_millis() >= temp.expires_at {
+        if now_ms() >= temp.expires_at {
             return Err(StatusCode::PermissionDenied);
         }
         if matches!(cap, RequiredCap::Write | RequiredCap::Share) && !temp.can_write {
@@ -690,7 +693,7 @@ impl SftpSession {
         path: &str,
         cap: RequiredCap,
     ) -> Result<ResolvedPath, StatusCode> {
-        if chrono::Utc::now().timestamp_millis() >= temp.expires_at {
+        if now_ms() >= temp.expires_at {
             return Err(StatusCode::PermissionDenied);
         }
         if matches!(cap, RequiredCap::Write | RequiredCap::Share) && !temp.can_write {
@@ -781,7 +784,7 @@ impl SftpSession {
                 }
 
                 let interval = self.state.config.groups_refresh_interval_secs;
-                let now_secs = chrono::Utc::now().timestamp();
+                let now_secs = time::OffsetDateTime::now_utc().unix_timestamp();
                 if self.state.config.oidc.is_some()
                     && interval > 0
                     && now_secs - self.last_oidc_refresh_at >= interval as i64
@@ -824,7 +827,7 @@ impl SftpSession {
                 Ok(())
             }
             Principal::Temp(temp) => {
-                let now = chrono::Utc::now().timestamp_millis();
+                let now = now_ms();
                 let active = sqlx::query_scalar::<_, i64>(
                     r#"
                     SELECT COUNT(*)
@@ -1547,7 +1550,7 @@ async fn resolve_principal(
     fingerprint: &str,
 ) -> anyhow::Result<Option<Principal>> {
     if username == "guest" {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         let row = sqlx::query(
             r#"
             SELECT t.id, t.display_name, t.root_kind, t.root_key, t.relative_path,
@@ -1638,7 +1641,7 @@ async fn public_key_can_authenticate(
     fingerprint: &str,
 ) -> anyhow::Result<bool> {
     if username == "guest" {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         let count = sqlx::query_scalar::<_, i64>(
             r#"
             SELECT COUNT(*)
@@ -1676,7 +1679,7 @@ async fn public_key_can_authenticate(
 }
 
 async fn mark_key_used(state: &AppState, principal: &Principal, fingerprint: &str) {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     match principal {
         Principal::User(_) => {
             let _ = sqlx::query(
@@ -1723,7 +1726,7 @@ async fn audit_event(
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(principal_kind)
     .bind(principal_id)
-    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(now_ms())
     .bind(action)
     .bind(root_key)
     .bind(path)

@@ -7,6 +7,7 @@ use sqlx::AnyPool;
 
 use super::model::{Share, ShareType, TargetKind};
 use crate::config::AppConfig;
+use crate::state::now_ms;
 use nasfiles_core::tokens;
 
 /// State for share access rate limiting.
@@ -42,7 +43,7 @@ impl ShareRateLimiter {
             if count >= 5 {
                 // Exponential backoff: 2^(count-5) seconds, max ~4.3 minutes
                 let backoff_ms: i64 = (1i64 << (count - 5).min(8)) * 1000;
-                let now = chrono::Utc::now().timestamp_millis();
+                let now = now_ms();
                 return now - last < backoff_ms;
             }
         }
@@ -51,7 +52,7 @@ impl ShareRateLimiter {
 
     /// Record a failed authentication attempt.
     pub fn record_failure(&self, token_hash: &str) {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         self.attempts
             .entry(token_hash.to_string())
             .and_modify(|e| {
@@ -129,7 +130,7 @@ pub async fn resolve_share(pool: &AnyPool, raw_token: &str) -> Result<Share, Sha
 
     // Check expired
     if let Some(expires_at) = share.expires_at {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = now_ms();
         if now > expires_at {
             return Err(ShareAccessError::Expired);
         }

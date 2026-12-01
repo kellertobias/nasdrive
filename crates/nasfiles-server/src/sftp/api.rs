@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::CurrentUser;
 use crate::sftp::keys::normalize_public_key;
-use crate::state::AppState;
+use crate::state::{AppState, now_ms};
 
 const ALLOWED_TEMP_USER_EXPIRIES: &[i64] = &[
     60 * 60,
@@ -144,7 +144,7 @@ pub async fn add_user_key(
     Json(body): Json<AddUserKeyRequest>,
 ) -> Result<impl IntoResponse, Response> {
     let normalized = normalize_public_key(&body.public_key).map_err(bad_request)?;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let id = uuid::Uuid::new_v4().to_string();
     let label = body
         .label
@@ -190,7 +190,7 @@ pub async fn revoke_user_key(
     CurrentUser(user): CurrentUser,
     Path(key_id): Path<String>,
 ) -> Result<impl IntoResponse, Response> {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let result = sqlx::query(
         r#"
         UPDATE user_public_keys
@@ -335,7 +335,7 @@ pub async fn create_temp_user(
         validate_admin_target(&state, &user, &body.root_key, &body.path).map_err(api_error)?;
     let normalized = normalize_public_key(&body.public_key).map_err(bad_request)?;
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let expires_at = now + body.expires_in * 1000;
     let temp_user_id = uuid::Uuid::new_v4().to_string();
     let key_id = uuid::Uuid::new_v4().to_string();
@@ -409,7 +409,7 @@ pub async fn extend_temp_user(
     require_admin(&user).map_err(api_error)?;
     validate_expiry(body.expires_in).map_err(api_error)?;
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let expires_at = now + body.expires_in * 1000;
 
     let result = sqlx::query(
@@ -440,7 +440,7 @@ pub async fn revoke_temp_user(
     Path(temp_user_id): Path<String>,
 ) -> Result<impl IntoResponse, Response> {
     require_admin(&user).map_err(api_error)?;
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
 
     let result = sqlx::query(
         r#"

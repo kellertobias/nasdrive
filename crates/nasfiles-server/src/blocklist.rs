@@ -4,6 +4,7 @@
 //! they present. Entries are added automatically (e.g. a client attempting a
 //! root SFTP login) and managed by admins from the dashboard.
 
+use crate::state::now_ms;
 use serde::Serialize;
 use sqlx::AnyPool;
 
@@ -29,7 +30,7 @@ pub async fn is_blocked(pool: &AnyPool, ip: &str) -> bool {
 /// Add `ip` to the blocklist, or bump its hit counter if already present. The
 /// original `reason` and `blocked_at` are preserved on repeat hits.
 pub async fn block(pool: &AnyPool, ip: &str, reason: &str) {
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = now_ms();
     let result = sqlx::query(
         r#"
         INSERT INTO ip_blocklist (ip, reason, blocked_at, last_seen_at, hit_count)
