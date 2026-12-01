@@ -26,14 +26,13 @@ COPY crates/nasfiles-core/Cargo.toml crates/nasfiles-core/Cargo.toml
 COPY crates/nasfiles-server/Cargo.toml crates/nasfiles-server/Cargo.toml
 COPY crates/nasfiles-server/build.rs crates/nasfiles-server/build.rs
 
-# Create stub source files to pre-build dependencies, then remove stubs
-# (leaves behind compiled dep artifacts for Cargo to reuse)
+# Pre-build registry dependencies with stubs, then clear the workspace
+# packages and their Cargo fingerprints before copying in the real source.
 RUN mkdir -p crates/nasfiles-core/src crates/nasfiles-server/src && \
     echo 'fn main() {}' > crates/nasfiles-server/src/main.rs && \
     echo '' > crates/nasfiles-core/src/lib.rs && \
-    cargo build --release 2>&1 | tail -5 && \
-    rm -f target/release/deps/nasfiles* target/release/nasfiles* \
-          target/release/deps/libnasfiles_core* target/release/libnasfiles_core* && \
+    cargo build --locked --release && \
+    cargo clean --release -p nasfiles-core -p nasfiles-server && \
     rm -rf crates/
 
 # Copy real source code + migrations + frontend assets
@@ -44,7 +43,7 @@ COPY --from=frontend /app/web/dist web/dist
 # Build the real binary
 RUN NASFILES_BUILD_COMMIT="$NASFILES_BUILD_COMMIT" \
     NASFILES_BUILD_DATE="$NASFILES_BUILD_DATE" \
-    cargo build --release --bin nasfiles
+    cargo build --locked --release --bin nasfiles
 
 # ─────────────────────────────────────────────────────────────
 # Stage 3: Runtime
