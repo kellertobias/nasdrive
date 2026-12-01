@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "nasfiles-core"
-version = "1.4.6"
+version = "1.4.7"
 dependencies = [
  "anyhow",
  "base64ct",
@@ -2444,7 +2444,7 @@ dependencies = [
 
 [[package]]
 name = "nasfiles-server"
-version = "1.4.6"
+version = "1.4.7"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",

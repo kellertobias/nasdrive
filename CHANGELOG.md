@@ -1,3 +1,12 @@
+## [1.4.7](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.6...v1.4.7) (2026-12-01)
+
+### Bug Fixes
+
+* **build:** clear cached Rust workspace stubs ([c63fb3c](https://git.tokenet.de/opensource/nasfiles/commit/c63fb3c9998f7ad2792d1e414bfab3066f15a610))
+* **security:** clear NASDrive Rust dependency advisories ([d7c632a](https://git.tokenet.de/opensource/nasfiles/commit/d7c632a3ac989d6d6f62a5287e44ca7a9482300c))
+* **security:** update the Rust URL parser ([ddf618a](https://git.tokenet.de/opensource/nasfiles/commit/ddf618a26ffa0b91fecd6bb851d6f02a0a23bc1b))
+* **security:** upgrade Debian packages in NASDrive images ([43713e2](https://git.tokenet.de/opensource/nasfiles/commit/43713e28ea6ec3edb77b648a1f30836b24992b8e))
+
 ## [1.4.6](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.5...v1.4.6) (2026-10-22)
 
 ### Bug Fixes
