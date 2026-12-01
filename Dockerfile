@@ -50,7 +50,11 @@ RUN NASFILES_BUILD_COMMIT="$NASFILES_BUILD_COMMIT" \
 # ─────────────────────────────────────────────────────────────
 FROM debian:bookworm-slim
 
-RUN apt-get update && \
+# Refresh installed base packages when CI supplies a new build date.
+ARG NASFILES_BUILD_DATE=""
+RUN export DEBIAN_FRONTEND=noninteractive && \
+    apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         ffmpeg \
