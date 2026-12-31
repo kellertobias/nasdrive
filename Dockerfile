@@ -48,6 +48,12 @@ RUN NASFILES_BUILD_COMMIT="$NASFILES_BUILD_COMMIT" \
 # ─────────────────────────────────────────────────────────────
 # Stage 3: Runtime
 # ─────────────────────────────────────────────────────────────
+FROM python:3.11-slim-bookworm AS vision
+RUN apt-get update && apt-get install -y --no-install-recommends curl
+COPY scripts/picture-models.sh /tmp/
+RUN sh /tmp/picture-models.sh /opt/nasdrive/models && \
+    pip install --no-cache-dir --target=/opt/nasdrive/python numpy==2.2.6 opencv-python-headless==4.12.0.88
+
 FROM debian:bookworm-slim
 
 # Refresh installed base packages when CI supplies a new build date.
@@ -59,6 +65,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
         ca-certificates \
         ffmpeg \
         poppler-utils \
+        python3 libimage-exiftool-perl libglib2.0-0 \
         libheif-examples \
         libraw-bin \
         fonts-dejavu-core \
@@ -69,6 +76,9 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
 
 # Create non-root user
 RUN groupadd -r nasfiles && useradd -r -g nasfiles -s /sbin/nologin nasfiles
+
+COPY --from=vision /opt/nasdrive /opt/nasdrive
+ENV NASDRIVE_FACE_MODELS=/opt/nasdrive/models
 
 COPY --from=backend /app/target/release/nasfiles /usr/local/bin/nasfiles
 

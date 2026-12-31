@@ -1,10 +1,7 @@
 //! Import bytes or an explicitly selected file already in a share. Never move
 //! a user's source, and never replace an existing original during publication.
 use super::*;
-use crate::{
-    fs::image_info,
-    thumb::cache::{ThumbFormat, ThumbnailRequest},
-};
+use crate::fs::image_info;
 use axum::{body::Body, extract::Query};
 use futures_lite::StreamExt;
 use time::{Date, OffsetDateTime, PrimitiveDateTime, macros::format_description};
@@ -16,6 +13,7 @@ pub struct Options {
     date: Option<String>,
     album: Option<String>,
     source: Option<String>,
+    device: Option<String>,
 }
 
 pub(super) async fn hash_file(path: &FsPath, limit: u64) -> Result<String, Status> {
@@ -233,6 +231,14 @@ pub async fn import(
                 .map_err(|_| Status::BAD_REQUEST)
         })
         .transpose()?;
+    let device = if options.source.is_some() {
+        "NAS share".to_owned()
+    } else {
+        options.device.unwrap_or_default()
+    };
+    if device.len() > 100 || device.chars().any(char::is_control) {
+        return Err(Status::BAD_REQUEST);
+    }
     let mut name = options.name.unwrap_or_default();
     let body = if let Some(source) = options.source {
         let path =
@@ -276,15 +282,6 @@ pub async fn import(
         .map(|dt| dt.date())
         .or(fallback)
         .unwrap_or_else(|| OffsetDateTime::now_utc().date());
-    let captured = capture
-        .map(|dt| {
-            dt.format(format_description!(
-                "[year]-[month]-[day]T[hour]:[minute]:[second]"
-            ))
-        })
-        .transpose()
-        .map_err(internal)?
-        .unwrap_or_else(|| date.to_string());
     let user = &user.user_id;
     let lock = guard(user, &root).await;
     let target = if let Some(name) = options.album {
@@ -296,7 +293,7 @@ pub async fn import(
     };
     let prior = sqlx::query_scalar::<_, String>(
         "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND checksum=$3
-         ORDER BY path LIMIT 1",
+         ORDER BY deleted_at,path LIMIT 1",
     )
     .bind(user)
     .bind(&root)
@@ -307,6 +304,16 @@ pub async fn import(
     let path =
         prior.unwrap_or_else(|| format!("{}/{hash}.{ext}", date.to_string().replace('-', "/")));
     filename(&path)?;
+    let captured = capture
+        .map(|dt| {
+            dt.format(format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second]"
+            ))
+        })
+        .transpose()
+        .map_err(internal)?
+        .unwrap_or_else(|| path[..10].replace('/', "-"));
+
     let mut folder = base.clone();
     for segment in path.split('/').take(3) {
         folder.push(segment);
@@ -326,10 +333,10 @@ pub async fn import(
     };
     drop(temp);
     sqlx::query(
-        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured)
-         VALUES($1,$2,$3,$4,$5,$6)
+        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT(owner_id,root_key,path) DO UPDATE SET
-            checksum=excluded.checksum,
+            checksum=excluded.checksum, deleted_at=0,
             original_name=COALESCE(NULLIF(photo_library.original_name,''),excluded.original_name),
             captured=COALESCE(NULLIF(photo_library.captured,''),excluded.captured)",
     )
@@ -339,32 +346,17 @@ pub async fn import(
     .bind(hash)
     .bind(name)
     .bind(captured)
+    .bind(device.trim())
     .execute(&state.pool)
     .await
     .map_err(internal)?;
     if let Some(dir) = target {
         member(&dir, &dest, &path, true).await?
     }
+    let ready = analysis::inspect(&state, user, &root, &path, &dest, true)
+        .await
+        .unwrap_or(false);
     drop(lock);
-    let mut ready = false;
-    if let Some(cache) = &state.thumb_cache {
-        ready = matches!(
-            cache
-                .get_or_generate(
-                    ThumbnailRequest {
-                        source_path: &dest,
-                        root_kind: if root == "~" { "home" } else { "common" },
-                        root_key: &root,
-                        relative_path: &path,
-                        width: 480,
-                        requested_format: Some(ThumbFormat::Jpeg)
-                    },
-                    &state.config
-                )
-                .await,
-            Ok(Some(_))
-        );
-    }
     Ok(Json(
         json!({"path":path,"duplicate":duplicate,"thumbnail_ready":ready}),
     ))

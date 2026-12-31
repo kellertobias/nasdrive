@@ -10,15 +10,13 @@ async function run() {
     const errors = [];
     page.setDefaultTimeout(7500);
     page.on("pageerror", (error) => errors.push(String(error)));
-    await page
-      .context()
-      .addCookies([
-        {
-          url,
-          name: "nasfiles.sid",
-          value: process.env.DRIVE_COOKIE.split("=").slice(1).join("="),
-        },
-      ]);
+    await page.context().addCookies([
+      {
+        url,
+        name: "nasfiles.sid",
+        value: process.env.DRIVE_COOKIE.split("=").slice(1).join("="),
+      },
+    ]);
     await page.route("**/*", (route) =>
       route
         .request()
@@ -30,6 +28,16 @@ async function run() {
     await page.goto(url + "/photos");
     const button = (name) => page.getByRole("button", { name, exact: true });
     const modal = page.getByRole("dialog");
+    await page.getByText("Personal", { exact: true }).first().waitFor();
+    assert.ok(
+      await page
+        .locator("nav[aria-label='Folder tree']")
+        .first()
+        .evaluate(
+          (n) =>
+            n.innerText.indexOf("Personal") < n.innerText.indexOf("Pictures"),
+        ),
+    );
     await button("New album").click();
     await modal.getByRole("textbox").fill("Weekend");
     await button("Save").click();
@@ -43,7 +51,18 @@ async function run() {
     await page.waitForFunction(
       () => document.querySelector(".photos-tile img")?.naturalWidth > 0,
     );
-    await tile.click();
+    await tile.dblclick();
+    await page.waitForFunction(
+      () => document.querySelector(".picture-canvas img")?.naturalWidth > 0,
+    );
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({
+        path: process.env.DRIVE_SCREENSHOT + ".viewer.png",
+      });
+    await button("Zoom in").click();
+    await button("125%").click();
+    await button("Rotate").click();
+    await button("Crop").click();
     await button("Set cover").click();
     await button("Edit tags").click();
     await page
@@ -75,8 +94,140 @@ async function run() {
       await page.screenshot({ path: process.env.DRIVE_SCREENSHOT });
     await button("Delete album").click();
     await modal.getByRole("button", { name: "Delete album" }).click();
-    await page.getByRole("heading", { name: "All photos" }).waitFor();
+    await page.getByRole("heading", { name: "Pictures" }).waitFor();
     await tile.waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("link", { name: "Albums", exact: true }).click();
+    await page.getByRole("heading", { name: "Albums" }).waitFor();
+    await page.getByRole("link", { name: "Pictures", exact: true }).click();
+    await tile.dblclick();
+    await button("Move to Recently deleted").click();
+    await page
+      .locator(".photos-modal")
+      .getByRole("button", { name: "Move to Recently deleted" })
+      .click();
+    await page.getByRole("link", { name: "Recently deleted" }).click();
+    await tile.dblclick();
+    await button("Restore").click();
+    await page.getByRole("link", { name: "Pictures", exact: true }).click();
+    await tile.waitFor();
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({
+        path: process.env.DRIVE_SCREENSHOT + ".desktop.png",
+      });
+    if (process.env.DRIVE_GROUP_FILE) {
+      await page
+        .locator("input[type=file]")
+        .setInputFiles(process.env.DRIVE_GROUP_FILE);
+      await button("Open faces.jpg").waitFor();
+      const navigate = async (name) =>
+        page.getByRole("link", { name, exact: true }).click();
+      await navigate("Map");
+      await page.locator(".picture-map canvas").waitFor();
+      await page.locator(".city-label").first().waitFor();
+      if (process.env.DRIVE_SCREENSHOT)
+        await page.screenshot({
+          path: process.env.DRIVE_SCREENSHOT + ".map.png",
+        });
+      await navigate("People");
+      await page.locator(".people-grid button").first().click();
+      await button("Name person").click();
+      await modal.getByRole("textbox").fill("Family");
+      await button("Save").click();
+      await page.getByRole("heading", { name: "Family" }).waitFor();
+      await page.getByLabel("Merge with").selectOption({ index: 1 });
+      await button("Merge people").click();
+      await button("All people").click();
+      await page.waitForFunction(
+        () => document.querySelectorAll(".people-grid button").length === 1,
+      );
+      await navigate("Pictures");
+      await button("Open faces.jpg").dblclick();
+      await page.locator(".picture-map.mini canvas").waitFor();
+      await page.waitForFunction(
+        () => document.querySelector(".picture-canvas img")?.naturalWidth > 0,
+      );
+      if (process.env.DRIVE_SCREENSHOT)
+        await page.screenshot({
+          path: process.env.DRIVE_SCREENSHOT + ".face.png",
+        });
+      await button("Rotate").click();
+      await button("Crop").click();
+      const bounds = await page.locator(".picture-canvas img").boundingBox();
+      await page.mouse.move(bounds.x + 5, bounds.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(
+        bounds.x + bounds.width * 0.9,
+        bounds.y + bounds.height * 0.8,
+        { steps: 5 },
+      );
+      await page.mouse.up();
+      await button("Save copy").click();
+      await button("Open faces-edited.png").waitFor({ state: "attached" });
+      await button("Close").click();
+      await button("Open faces.jpg").waitFor();
+    }
+    if (process.env.DRIVE_VIDEO_FILE) {
+      await button("New album").click();
+      await modal.getByRole("textbox").fill("Mixed media");
+      await button("Save").click();
+      await page.getByRole("heading", { name: "Mixed media" }).waitFor();
+      await page
+        .locator("input[type=file]")
+        .setInputFiles([
+          process.env.DRIVE_VIDEO_FILE,
+          "ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+        ]);
+      await button("Open test.mp4").waitFor();
+      assert.equal(await tile.count(), 2);
+      await button("Open test.mp4").dblclick();
+      await page.locator(".picture-viewport video[controls]").waitFor();
+      await button("Close").click();
+      await page.getByRole("link", { name: "Pictures", exact: true }).click();
+    }
+    // A large synthetic catalogue isolates scrolling from import/decoder timing.
+    await page.route("**/api/photos/Photos", (route) =>
+      route.fulfill({
+        json: {
+          albums: [],
+          deleted: [],
+          photos: Array.from({ length: 360 }, (_, i) => ({
+            path:
+              "2025/" +
+              String(12 - Math.floor(i / 30)).padStart(2, "0") +
+              "/01/" +
+              i +
+              ".jpg",
+            name: "Image " + i,
+            tags: "",
+            captured: "",
+            favorite: false,
+            faces: [],
+            exif: {},
+            checksum: String(i),
+          })),
+        },
+      }),
+    );
+    await page.route("**/thumbnail?*", (route) =>
+      route.fulfill({
+        path: "ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
+      }),
+    );
+    await page.goto(url + "/photos");
+    await page.reload();
+    await page.locator(".photos-grid").first().waitFor();
+    assert.equal(await tile.count(), 120);
+    const main = page.locator(".photos-layout main");
+    for (const count of [240, 360]) {
+      await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await page.locator(".scroll-date").waitFor({ state: "visible" });
+      await page.waitForFunction(
+        (n) => document.querySelectorAll(".photos-tile").length === n,
+        count,
+      );
+    }
+    assert.equal(await page.locator("section[data-month]").count(), 12);
     assert.deepEqual(errors, []);
     console.log("Web Photos album lifecycle passed");
   } finally {

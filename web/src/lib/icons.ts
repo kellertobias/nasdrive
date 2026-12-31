@@ -16,6 +16,11 @@ const svg = (d: string, strokeBased = false): string =>
 // ---- Core icons ----
 
 export const ICONS = {
+  pictures: svg('<rect x="5" y="3" width="17" height="15" rx="3"/><circle cx="10" cy="8" r="1.5"/><path d="m6 16 4-4 3 2 4-5 5 5M2 7v11q0 3 3 3h13"/>'),
+  people: svg('<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 8m2 2q4 1 4 6"/>'),
+  albums: svg('<rect x="3" y="8" width="18" height="14" rx="3"/><path d="M5 5h14M8 2h8"/>'),
+  rotatePhoto: svg('<path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"/>'),
+  cropPhoto: svg('<path d="M6 2v14q0 2 2 2h14M2 6h14q2 0 2 2v14"/>'),
   // Navigation & UI
   folder: svg(
     '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',

@@ -33,4 +33,4 @@ Requires a compatible NASDrive server over HTTPS. Background transfers depend on
 
 **Review notes**
 
-Enter the server address supplied with the review credentials. Compare the code, sign in and approve the device. Open Files → Browse → Edit and enable NASDrive. In NASDrive, touch and hold a file to keep an offline copy. In Photos, choose the sample share and import a still image. Use + to create an album and hold the image to add it. Automatic backup is off by default. The Web tab provides the server’s advanced tools.
+Enter the server address supplied with the review credentials. Compare the code, sign in and approve the device. Open Files → Browse → Edit and enable NASDrive. In NASDrive, touch and hold a file to keep an offline copy. In Pictures, choose the sample share and import a still image. Use + to create an album and hold the image to add it. Automatic backup is off by default. The Web tab provides the server’s advanced tools.

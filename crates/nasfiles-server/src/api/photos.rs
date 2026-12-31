@@ -122,6 +122,7 @@ async fn album_is_private_and_unlink_preserves_original() {
     assert_eq!(fs::read(original).await.unwrap(), b"original");
 }
 
+mod analysis;
 mod ingest;
 pub use ingest::import;
 use nasfiles_core::models::AuthUser;
@@ -294,25 +295,37 @@ pub async fn list(
     let base = resolve_root(&state.config, &user, &root, RequiredCap::Read)
         .map_err(|_| Status::FORBIDDEN)?;
     let _guard = guard(&user.user_id, &root).await;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i64)>(
-        "SELECT path, tags, original_name, captured, favorite FROM photo_library
-         WHERE owner_id=$1 AND root_key=$2
-         ORDER BY substr(path,1,10) DESC, captured DESC, path DESC",
-    )
-    .bind(&user.user_id)
-    .bind(&root)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(internal)?;
-    let photos: Vec<_> = rows
-        .into_iter()
-        .map(|(path, tags, name, captured, favorite)| {
-            json!({
-                "path":path, "tags":tags, "name":name,
-                "captured":captured, "favorite":favorite != 0
-            })
-        })
-        .collect();
+    let owner = &user.user_id;
+    let rows=sqlx::query_as::<_,(String,String,String,String,i64,String,String,i64,i64,String)>(
+        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum
+         FROM photo_library WHERE owner_id=$1 AND root_key=$2
+         ORDER BY substr(path,1,10) DESC,captured DESC,path DESC",
+    ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?;
+    let mut faces = std::collections::HashMap::<String, Vec<Value>>::new();
+    for (path,id,name,bounds) in sqlx::query_as::<_,(String,String,String,String)>(
+        "SELECT path,person,label,bounds FROM photo_faces WHERE owner_id=$1 AND root_key=$2 ORDER BY face_id"
+    ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?{
+        let bounds:Value=serde_json::from_str(&bounds).map_err(internal)?;
+        faces.entry(path).or_default().push(json!({"id":id,"name":name,"bounds":bounds}));
+    }
+    let mut live = std::collections::HashSet::new();
+    let mut photos = vec![];
+    let mut deleted = vec![];
+    for (path, tags, name, captured, favorite, device, metadata, removed, scan, checksum) in rows {
+        let mut exif: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
+        let visual = exif.as_object_mut().and_then(|map| map.remove("visual"));
+        let people = faces.remove(&path).unwrap_or_default();
+        let item = json!({"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
+            "device":device,"exif":exif,"deletedAt":removed,"faces":people,"scanned":scan!=0,
+            "indexed":!metadata.is_empty(),"checksum":checksum,"visual":visual});
+        if removed == 0 {
+            live.insert(path);
+            photos.push(item)
+        } else {
+            deleted.push(item)
+        }
+    }
+    deleted.sort_by_key(|item| std::cmp::Reverse(item["deletedAt"].as_i64()));
     let mut groups = Vec::new();
     match album_root(&state, &user.user_id, &root, false).await {
         Ok(parent) => {
@@ -329,6 +342,9 @@ pub async fn list(
                 let mut paths = Vec::new();
                 let mut cover = None;
                 for (link, path) in album_entries(&entry.path(), &base).await? {
+                    if !live.contains(&path) {
+                        continue;
+                    }
                     if link.ends_with(".cover") {
                         cover = Some(path)
                     } else {
@@ -347,7 +363,9 @@ pub async fn list(
         Err(Status::NOT_FOUND) => {}
         Err(status) => return Err(status),
     }
-    Ok(Json(json!({"photos":photos,"albums":groups})))
+    Ok(Json(
+        json!({"photos":photos,"albums":groups,"deleted":deleted,"faceDetection":analysis::available(&state)}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -362,13 +380,18 @@ pub enum Change {
     Add { name: String, path: String },
     Remove { name: String, path: String },
     Cover { name: String, path: String },
+    Trash { path: String },
+    Restore { path: String },
+    Analyze { path: String },
+    NamePerson { person: String, name: String },
+    MergePeople { person: String, target: String },
     Forget { path: String },
     Repair,
 }
 
 async fn registered(state: &AppState, user: &str, root: &str, path: &str) -> Result<(), Status> {
     sqlx::query_scalar::<_, String>(
-        "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3",
+        "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3 AND deleted_at=0",
     )
     .bind(user)
     .bind(root)
@@ -400,14 +423,22 @@ async fn forget(
             return Err(e);
         }
     }
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    sqlx::query("DELETE FROM photo_faces WHERE owner_id=$1 AND root_key=$2 AND path=$3")
+        .bind(user)
+        .bind(root)
+        .bind(path)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
     sqlx::query("DELETE FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3")
         .bind(user)
         .bind(root)
         .bind(path)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    Ok(())
+    tx.commit().await.map_err(internal)
 }
 
 pub async fn change(
@@ -423,6 +454,57 @@ pub async fn change(
     let _guard = guard(user, &root).await;
     let dir = album_root(&state, user, &root, true).await?;
     match change {
+        Change::Analyze { path } => {
+            registered(&state, user, &root, &path).await?;
+            let file = original(&base, &path).await?;
+            if !analysis::inspect(&state, user, &root, &path, &file, true).await? {
+                return Err(Status::UNPROCESSABLE_ENTITY);
+            }
+        }
+        Change::NamePerson { person, name } => {
+            let name = name.trim();
+            if name.len() > 120 || name.chars().any(char::is_control) {
+                return Err(Status::BAD_REQUEST);
+            }
+            let result = sqlx::query(
+                "UPDATE photo_faces SET label=$1 WHERE owner_id=$2 AND root_key=$3 AND person=$4",
+            )
+            .bind(name)
+            .bind(user)
+            .bind(&root)
+            .bind(person)
+            .execute(&state.pool)
+            .await
+            .map_err(internal)?;
+            if result.rows_affected() == 0 {
+                return Err(Status::NOT_FOUND);
+            }
+        }
+        Change::MergePeople { person, target } => {
+            if person == target {
+                return Err(Status::BAD_REQUEST);
+            }
+            let label=sqlx::query_scalar::<_,String>("SELECT label FROM photo_faces WHERE owner_id=$1 AND root_key=$2 AND person=$3 LIMIT 1")
+                .bind(user).bind(&root).bind(&target).fetch_optional(&state.pool).await.map_err(internal)?.ok_or(Status::NOT_FOUND)?;
+            let result=sqlx::query("UPDATE photo_faces SET person=$1,label=$2 WHERE owner_id=$3 AND root_key=$4 AND person=$5")
+                .bind(target).bind(label).bind(user).bind(&root).bind(person).execute(&state.pool).await.map_err(internal)?;
+            if result.rows_affected() == 0 {
+                return Err(Status::NOT_FOUND);
+            }
+        }
+        Change::Trash { ref path } | Change::Restore { ref path } => {
+            let deleted = if matches!(change, Change::Trash { .. }) {
+                crate::state::now_ms()
+            } else {
+                original(&base, path).await?;
+                0
+            };
+            let result=sqlx::query("UPDATE photo_library SET deleted_at=$1 WHERE owner_id=$2 AND root_key=$3 AND path=$4")
+                .bind(deleted).bind(user).bind(&root).bind(path).execute(&state.pool).await.map_err(internal)?;
+            if result.rows_affected() == 0 {
+                return Err(Status::NOT_FOUND);
+            }
+        }
         Change::Register { path } => {
             let file = original(&base, &path).await?;
             let hash = ingest::hash_file(&file, state.config.max_upload_file_size).await?;

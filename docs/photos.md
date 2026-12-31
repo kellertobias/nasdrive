@@ -2,7 +2,7 @@
 
 ## Start a library
 
-1. On the web, open **Photos** from the account menu or go to `/photos`. On iPhone or iPad, open **Photos** or go to **Settings → Photos share**.
+1. On the web, open **Pictures** below **Personal** or go to `/photos`. On iPhone or iPad, open **Pictures** or go to **Settings → Photos share**.
 2. Choose a share where you have read and write access. This choice follows your account. Changing it switches libraries and leaves the previous one intact.
 3. Create an album with **+** and open it. Drop pictures onto the gallery or choose **Import**. Importing while an album is open adds the pictures to that album. Use **From share** on the web or **Import from share** on iOS to bring in files already on your NAS. Choose a folder and confirm the item count. The import reads that folder only and leaves source files in place. There is no background share scan.
 4. Select pictures to add them to another album, set favorites or edit comma-separated tags. Select a single member to set an album cover. Search by date, original filename or tag. Removing a member or deleting an album preserves originals and other albums.
@@ -10,9 +10,29 @@
 
 Backup is one-way. Apple Photos edits, deletions and Apple album membership do not propagate. Live Photo stills and motion clips appear as separate files. Use NASDrive albums to organize the same collection across clients. Changing the share requires enabling backup again on each device.
 
+## Browse and edit
+
+Open **Pictures** for a continuous feed of photos and videos organized by month. Single-click on desktop to select items. Double-click to open the viewer. On a touch device, tap to open. Use the arrow keys or swipe on iOS to move between items.
+
+The viewer shows capture time, the uploading device label, available EXIF fields, people and location. The upload label defaults to the platform and browser or app. Customize it under **Upload device** before importing. Imports from another folder are labeled **NAS share**. Existing uploads with no label remain unknown.
+
+- **Albums** has a **+** button. Create an album with a selection to add it on the web, or use **Add to album** on an existing selection.
+- **Map** shows items with embedded GPS coordinates. The web client uses bundled country boundaries from world-atlas and [Natural Earth populated places](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/) for city labels. The coordinate link opens OpenStreetMap and shares that position with it. Native maps use Apple MapKit.
+- **Favorites** shows pictures and videos marked with the heart.
+- **Duplicates** shows exact copies already in the catalogue and possible visual matches. A thumbnail difference hash can miss matches or group unrelated images. Review the pictures before removing items. Identical repeat uploads already use a single original.
+- **Recently deleted** keeps hidden entries, their album memberships, tags and face data until restored or forgotten. **Forget permanently** removes that catalogue information. Both actions leave physical files intact.
+- **People** groups detected faces for this account and share. Choose a group to give it a name or merge it into another group. Merging keeps the destination name and cannot be undone. Results are suggestions. Small or obscured faces may be missed. Videos use their preview frame.
+- For a photo, rotate or select the area to crop and choose **Save copy**. This creates a separate PNG. The original, including its EXIF data, remains untouched. The copy uses the same library day. Zoom only changes the view. Videos can be played, favorited and added to albums.
+
+## Local analysis
+
+The Dockerfile bundles ExifTool, OpenCV, YuNet and SFace. Model files are checked against SHA-256 digests during the build. The server runs analysis on import, including automatic backups. Face rectangles, names and numeric matching vectors live in the private database. Vectors are never sent to clients. Protect database backups accordingly. Existing libraries can be processed explicitly with **Analyze existing items** under People, Map or Duplicates. No scheduled share scan runs.
+
+For a native server build, put ExifTool and Python 3.11+ on the service PATH. Install NumPy 2.2.6 and opencv-python-headless 4.12.0.88 in its Python environment. Run `sh scripts/picture-models.sh /opt/nasdrive/models` and set `NASDRIVE_FACE_MODELS=/opt/nasdrive/models` in the service. Leaving that variable unset disables face analysis in a native build. No pictures are sent to a recognition service. With `NO_SERVER_SIDE_EXECUTION` enabled, the server skips external metadata and face analysis.
+
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 and 014. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 015. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.
@@ -22,7 +42,7 @@ Deploy the matching web client and server together. Back up the database before 
 
 ## Recovery
 
-Retry an interrupted import with the same files. Removing a picture from the library removes its catalogue entry and album links. Delete the original separately in Files only if you intend to remove the underlying file for everyone. After external moves or deletions, verify the correct volume is mounted before using **Clean up missing files**. Cleanup can discard album membership and tags for unavailable files. Import moved files again from their new folder.
+Retry an interrupted import with the same files. Restoring an item recovers its previous album links if the original and album still exist. Delete the original separately in Files only if you intend to remove the underlying file for everyone. After external moves or deletions, verify the correct volume is mounted before using **Clean up missing files**. Cleanup can discard album membership and tags for unavailable files. Import moved files again from their new folder.
 
 ## Local verification
 
@@ -34,4 +54,6 @@ cargo build --locked
 python3 scripts/test-ios.py
 ```
 
-The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Set `DRIVE_MEDIA_TEST=1` on macOS with sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
+The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Set `DRIVE_MEDIA_TEST=1` on macOS with ImageMagick, sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
+
+To include the optional face and map integration checks, add the Python environment to PATH, set `NASDRIVE_FACE_MODELS` to the verified model directory and set `DRIVE_FACE_TEST` to a local OpenCV sample `messi5.jpg`. The test uses a repeated face crop as two groups so it can exercise merging.

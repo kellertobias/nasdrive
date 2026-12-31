@@ -319,7 +319,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
         <AppLogo size={26} wordmarkSize={16} compact />
       </button>
 
-      {user && (
+      {user && pathname !== "/photos" && (
         <div
           ref={searchRef}
           className="app-topbar-search"
@@ -698,7 +698,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
                 onMouseOver={(e) => (e.currentTarget.style.background = "var(--color-bg-muted)")}
                 onMouseOut={(e) => (e.currentTarget.style.background = "transparent")}
               >
-                <Icon name="image" size={16} /> Photos
+                <Icon name="pictures" size={16} /> Pictures
               </a>
 
               <a

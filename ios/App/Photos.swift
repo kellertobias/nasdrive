@@ -1,9 +1,57 @@
+import MapKit
 import PhotosUI
 import QuickLook
 import SwiftUI
 
 struct PhotoSettings: Decodable { let root: String? }
+struct PhotoFace: Decodable {
+    let id: String
+    let name: String
+    let bounds: [Double]
+}
+struct TagValue: Decodable {
+    let text: String
+    init(from decoder: Decoder) throws {
+        let v = try decoder.singleValueContainer()
+        if let n = try? v.decode(Double.self) { text = String(n) } else { text = try v.decode(String.self) }
+    }
+}
+enum PictureSection: String, CaseIterable {
+    case pictures = "Pictures"
+    case albums = "Albums"
+    case map = "Map"
+    case favorites = "Favorites"
+    case duplicates = "Duplicates"
+    case deleted = "Recently deleted"
+    case people = "People"
+    var symbol: String {
+        switch self {
+        case .pictures: "photo.on.rectangle"
+        case .albums: "rectangle.stack"
+        case .map: "map"
+        case .favorites: "heart"
+        case .duplicates: "square.on.square"
+        case .deleted: "trash"
+        case .people: "person.2"
+        }
+    }
+}
 struct Picture: Decodable, Identifiable {
+    let exif: [String: TagValue]?
+    let device: String?
+    let faces: [PhotoFace]?
+    let visual: String?
+    let checksum: String?
+    let scanned: Bool?
+    let indexed: Bool?
+    let deletedAt: Int64?
+    var location: CLLocationCoordinate2D? {
+        guard let lat = Double(exif?["GPSLatitude"]?.text ?? ""),
+            let lon = Double(exif?["GPSLongitude"]?.text ?? ""),
+            abs(lat) <= 90, abs(lon) <= 180
+        else { return nil }
+        return .init(latitude: lat, longitude: lon)
+    }
     let path: String
     let tags: String
     let name: String
@@ -22,6 +70,8 @@ struct Album: Decodable, Identifiable {
 struct Catalogue: Decodable {
     var photos: [Picture] = []
     var albums: [Album] = []
+    var deleted: [Picture]?
+    var faceDetection: Bool?
 }
 
 extension Drive {
@@ -73,6 +123,12 @@ extension Drive {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         var params = ["date": formatter.string(from: date), "name": name]
+        let device =
+            UserDefaults.standard.string(forKey: "picture-device")?.trimmingCharacters(
+                in: .whitespacesAndNewlines) ?? ""
+        params["device"] = await MainActor.run {
+            device.isEmpty ? UIDevice.current.model + " · NASDrive" : device
+        }
         if !album.isEmpty { params["album"] = album }
         var req = try request(["api", "photos", root, "import"], "POST", query: params)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -249,7 +305,19 @@ struct PhotosView: View {
     @State private var picking = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var album = ""
-    @State private var favorites = false
+    @State private var section: PictureSection
+    @State private var person = ""
+    @State private var mergeTarget: PhotoFace?
+    @State private var information: Picture?
+    @State private var editing: Picture?
+    @State private var scrollDate = ""
+    @State private var scrolling = false
+    @State private var didPrompt = false
+    private let startAlbum: Bool
+    init(initial: PictureSection = .pictures, createAlbum: Bool = false) {
+        _section = State(initialValue: initial)
+        startAlbum = createAlbum
+    }
     @State private var filter = ""
     @State private var focused = ""
     @State private var preview: URL?
@@ -266,10 +334,12 @@ struct PhotosView: View {
         case rename = "Rename album"
         case tags = "Edit tags"
         case delete = "Delete album"
-        case forget = "Remove from library"
+        case forget = "Move to Recently deleted"
+        case erase = "Forget permanently"
+        case person = "Name person"
         case repair = "Clean up missing files"
         var id: String { rawValue }
-        var destructive: Bool { self == .delete || self == .forget || self == .repair }
+        var destructive: Bool { self == .delete || self == .erase || self == .forget || self == .repair }
     }
     private var busy: Bool { model.syncing || model.importing || model.updatingPhotos || loading }
     private var writable: Bool { model.roots.contains { $0.id == model.photoRoot && $0.writable } }
@@ -277,15 +347,31 @@ struct PhotosView: View {
     private var pictures: [Picture] {
         let paths = current.map { Set($0.paths) }
         let words = filter.split(separator: " ")
-        return model.library.photos.filter { pic in
-            guard (paths?.contains(pic.path) ?? true) && (!favorites || pic.favorite) else { return false }
+        let source = section == .deleted ? model.library.deleted ?? [] : model.library.photos
+        let counts =
+            section == .duplicates
+            ? Dictionary(grouping: source, by: { $0.visual ?? $0.checksum ?? $0.id }).mapValues { $0.count }
+            : [:]
+        return source.filter { pic in
+            if section == .albums && album.isEmpty { return false }
+            if section == .map && pic.location == nil { return false }
+            if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
+                return false
+            }
+            if section == .duplicates && (counts[pic.visual ?? pic.checksum ?? pic.id] ?? 0) < 2 {
+                return false
+            }
+            guard (paths?.contains(pic.path) ?? true) && (section != .favorites || pic.favorite) else {
+                return false
+            }
             let text = "\(pic.name) \(pic.tags) \(pic.captured) \(pic.path.prefix(10))"
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
     }
-    private func show(_ next: String = "", liked: Bool = false) {
+    private func show(_ next: String = "", view: PictureSection = .pictures) {
         album = next
-        favorites = liked
+        section = next.isEmpty ? view : .albums
+        person = ""
         selected = []
         selecting = false
         focused = ""
@@ -336,44 +422,58 @@ struct PhotosView: View {
                 selected = []
                 selecting = false
             }
-        case .forget: edit("forget", paths: editedPaths)
+        case .forget: edit("trash", paths: editedPaths)
+        case .erase: edit("forget", paths: editedPaths)
+        case .person: model.change(["action": "name_person", "person": person, "name": value])
         case .repair: model.change(["action": "repair"])
         }
     }
     @ViewBuilder private func actions(_ paths: [String], picture: Picture? = nil) -> some View {
-        if let picture {
-            Button(
-                picture.favorite ? "Remove favorite" : "Favorite",
-                systemImage: picture.favorite ? "heart.slash" : "heart"
-            ) {
-                model.change(["action": "favorite", "path": picture.path, "value": String(!picture.favorite)])
+        if section == .deleted {
+            Button("Restore", systemImage: "arrow.uturn.backward") { edit("restore", paths: paths) }
+            Button("Forget permanently", systemImage: "trash", role: .destructive) {
+                editedPaths = paths
+                prompt = .erase
+            }
+        } else {
+            if let picture {
+                Button(
+                    picture.favorite ? "Remove favorite" : "Favorite",
+                    systemImage: picture.favorite ? "heart.slash" : "heart"
+                ) {
+                    model.change([
+                        "action": "favorite", "path": picture.path, "value": String(!picture.favorite),
+                    ])
+                }
+                if current != nil {
+                    Button("Set album cover", systemImage: "photo") {
+                        edit("cover", paths: paths, target: album)
+                    }
+                }
+            }
+            Button("Edit tags", systemImage: "tag") {
+                editedPaths = paths
+                name = picture?.tags ?? ""
+                prompt = .tags
             }
             if current != nil {
-                Button("Set album cover", systemImage: "photo") { edit("cover", paths: paths, target: album) }
+                Button("Remove from album", systemImage: "minus.circle") {
+                    edit("remove", paths: paths, target: album)
+                }
             }
-        }
-        Button("Edit tags", systemImage: "tag") {
-            editedPaths = paths
-            name = picture?.tags ?? ""
-            prompt = .tags
-        }
-        if current != nil {
-            Button("Remove from album", systemImage: "minus.circle") {
-                edit("remove", paths: paths, target: album)
+            ForEach(model.library.albums.filter { $0.name != album }) { group in
+                let member = picture.map { group.paths.contains($0.path) } ?? false
+                Button(
+                    member ? "Remove from \(group.name)" : "Add to \(group.name)",
+                    systemImage: member ? "minus.circle" : "plus.circle"
+                ) {
+                    edit(member ? "remove" : "add", paths: paths, target: group.name)
+                }
             }
-        }
-        ForEach(model.library.albums.filter { $0.name != album }) { group in
-            let member = picture.map { group.paths.contains($0.path) } ?? false
-            Button(
-                member ? "Remove from \(group.name)" : "Add to \(group.name)",
-                systemImage: member ? "minus.circle" : "plus.circle"
-            ) {
-                edit(member ? "remove" : "add", paths: paths, target: group.name)
+            Button("Move to Recently deleted", systemImage: "trash", role: .destructive) {
+                editedPaths = paths
+                prompt = .forget
             }
-        }
-        Button("Remove from library", systemImage: "trash", role: .destructive) {
-            editedPaths = paths
-            prompt = .forget
         }
     }
     private func tile(_ picture: Picture) -> some View {
@@ -420,8 +520,14 @@ struct PhotosView: View {
                         : photo.captured.replacingOccurrences(of: "T", with: " ")
                 ).font(.headline)
                 if !photo.tags.isEmpty { Text(photo.tags).foregroundStyle(.secondary) }
-                HStack(spacing: 26) {
-                    if writable {
+                HStack(spacing: 20) {
+                    Button("Information", systemImage: "info.circle") { information = photo }.labelStyle(
+                        .iconOnly)
+                    if writable && section != .deleted && !photo.movie {
+                        Button("Edit", systemImage: "slider.horizontal.3") { editing = photo }.labelStyle(
+                            .iconOnly)
+                    }
+                    if writable && section != .deleted {
                         Button(
                             photo.favorite ? "Remove favorite" : "Favorite",
                             systemImage: photo.favorite ? "heart.fill" : "heart"
@@ -458,6 +564,8 @@ struct PhotosView: View {
         }.navigationTitle(photo.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Photos")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: items.map(\.id)) { _, ids in if !ids.contains(focused) { focused = ids.first ?? "" } }
+            .sheet(item: $information) { PictureInformation(picture: $0) }
+            .sheet(item: $editing) { QuickEdit(picture: $0, album: album) }
             .quickLookPreview($preview)
             .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
     }
@@ -465,15 +573,19 @@ struct PhotosView: View {
         let map = Dictionary(model.library.photos.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                Button {
-                    show()
-                } label: {
-                    Label("All photos", systemImage: "square.grid.2x2")
-                }
-                Button {
-                    show(liked: true)
-                } label: {
-                    Label("Favorites", systemImage: "heart")
+                ForEach(PictureSection.allCases, id: \.self) { category in
+                    Button {
+                        show(view: category)
+                    } label: {
+                        Label(category.rawValue, systemImage: category.symbol)
+                            .fontWeight(section == category ? .bold : .regular)
+                    }
+                    if category == .albums && writable {
+                        Button("New album", systemImage: "plus.circle") {
+                            name = ""
+                            prompt = .create
+                        }.labelStyle(.iconOnly)
+                    }
                 }
                 ForEach(model.library.albums) { group in
                     Button {
@@ -496,11 +608,121 @@ struct PhotosView: View {
             }.padding(.horizontal)
         }
     }
+    private func month(_ key: String) -> String {
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyy/MM"
+        return date.date(from: key)?.formatted(.dateTime.month(.wide).year()) ?? key
+    }
+    private var people: [PersonGroup] {
+        var seen = Set<String>()
+        var result = [PersonGroup]()
+        for item in model.library.photos {
+            for face in item.faces ?? [] where seen.insert(face.id).inserted {
+                result.append(PersonGroup(face: face, picture: item, index: result.count + 1))
+            }
+        }
+        return result
+    }
+    private var selectedPerson: PersonGroup? { person.isEmpty ? nil : people.first { $0.id == person } }
+    @ViewBuilder private var collections: some View {
+        if section == .map && !pictures.isEmpty {
+            Map {
+                ForEach(pictures) { picture in
+                    if let point = picture.location {
+                        Annotation(picture.name, coordinate: point) {
+                            Button {
+                                focused = picture.path
+                            } label: {
+                                Tile(picture: picture).frame(width: 48, height: 48).clipShape(
+                                    RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }
+            }.frame(height: 330).clipShape(RoundedRectangle(cornerRadius: 16)).padding()
+        }
+        if section == .albums && album.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))]) {
+                ForEach(model.library.albums) { a in
+                    Button {
+                        show(a.name)
+                    } label: {
+                        VStack {
+                            if let cover = model.library.photos.first(where: {
+                                $0.path == (a.cover ?? a.paths.first)
+                            }) {
+                                Tile(picture: cover).clipShape(RoundedRectangle(cornerRadius: 14))
+                            } else {
+                                Image(systemName: "rectangle.stack").font(.largeTitle).frame(height: 100)
+                            }
+                            Text(a.name).font(.headline)
+                            Text("\(a.paths.count) items").font(.caption)
+                        }
+                    }
+                }
+            }.padding()
+            if model.library.albums.isEmpty {
+                Text("Use + next to Albums to create an album.").foregroundStyle(.secondary)
+            }
+        }
+        if [.people, .map, .duplicates].contains(section) && writable {
+            let pending = model.library.photos.filter {
+                $0.indexed != true || (model.library.faceDetection == true && $0.scanned != true)
+            }
+            if !pending.isEmpty {
+                Button("Analyze existing items") { edit("analyze", paths: pending.map(\.path)) }.disabled(busy)
+            }
+        }
+        if section == .people {
+            if let group = selectedPerson {
+                HStack {
+                    Button("All people") { person = "" }
+                    if writable {
+                        Button("Name person") {
+                            name = group.face.name
+                            prompt = .person
+                        }
+                        if people.count > 1 {
+                            Menu("Merge with") {
+                                ForEach(people.filter { $0.id != person }) { other in
+                                    Button(other.label) { mergeTarget = other.face }
+                                }
+                            }
+                        }
+                    }
+                }.padding()
+            } else {
+                if people.isEmpty { Text("No faces found").foregroundStyle(.secondary).padding() }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112))], spacing: 20) {
+                    ForEach(people) { group in
+                        Button {
+                            person = group.id
+                        } label: {
+                            VStack {
+                                PersonPortrait(group: group).frame(width: 100, height: 100)
+                                Text(group.label)
+                            }
+                        }
+                    }
+                }.padding()
+            }
+        }
+    }
     private var gallery: some View {
         let items = pictures
-        let groups = Dictionary(grouping: items) { String($0.path.prefix(10)) }
+        let groups = Dictionary(grouping: items) { item -> String in
+            if section == .duplicates { return item.visual ?? item.checksum ?? item.id }
+            if section == .deleted, let timestamp = item.deletedAt {
+                let date = Date(timeIntervalSince1970: Double(timestamp) / 1000)
+                let components = Calendar.current.dateComponents([.year, .month], from: date)
+                return String(format: "%04d/%02d", components.year ?? 0, components.month ?? 0)
+            }
+            return String(item.path.prefix(7))
+        }
         return ScrollView {
             albumStrip
+            collections
             if model.importing || model.syncing || model.updatingPhotos {
                 HStack {
                     ProgressView()
@@ -509,7 +731,7 @@ struct PhotosView: View {
                     if model.syncing && model.autoBackup { Button("Stop") { model.stop() } }
                 }.padding()
             }
-            if items.isEmpty {
+            if items.isEmpty && section != .albums && section != .people {
                 ContentUnavailableView(
                     "No items", systemImage: "photo",
                     description: Text(
@@ -521,13 +743,28 @@ struct PhotosView: View {
                     Section {
                         ForEach(groups[day] ?? []) { picture in tile(picture) }
                     } header: {
-                        Text(day).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(
+                        Text(
+                            section == .duplicates ? "Matches · " + String(groups[day]?.count ?? 0) : month(day)
+                        ).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(
                             .horizontal
                         ).padding(.top)
                     }
                 }
             }
+            .scrollTargetLayout()
         }
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visible in
+            guard let item = visible.first, item.count >= 7 else { return }
+            let key = String(item.prefix(7))
+            if key.count == 7 { scrollDate = month(key) }
+        }
+        .overlay(alignment: .trailing) {
+            if scrolling && !scrollDate.isEmpty && section != .duplicates && section != .deleted {
+                Text(scrollDate).font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
+                    .padding(.trailing, 10).allowsHitTesting(false)
+            }
+        }
+        .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
         .dropDestination(for: Data.self) { items, _ in
             guard writable, !busy else { return false }
             let target = album
@@ -597,7 +834,27 @@ struct PhotosView: View {
                 gallery
             }
         }
-        .navigationTitle(current?.name ?? (favorites ? "Favorites" : "Photos"))
+        .navigationTitle(current?.name ?? selectedPerson?.label ?? section.rawValue)
+        .onAppear {
+            if startAlbum && !didPrompt && model.photoRoot != "" && album.isEmpty && writable {
+                didPrompt = true
+                name = ""
+                prompt = .create
+            }
+        }
+        .confirmationDialog(
+            "Merge people?",
+            isPresented: Binding(get: { mergeTarget != nil }, set: { if !$0 { mergeTarget = nil } }),
+            presenting: mergeTarget
+        ) { target in
+            Button("Merge", role: .destructive) {
+                model.change(["action": "merge_people", "person": person, "target": target.id]) {
+                    person = target.id
+                }
+            }
+        } message: { _ in
+            Text("This combines both groups permanently.")
+        }
         .navigationDestination(
             isPresented: Binding(get: { !focused.isEmpty }, set: { if !$0 { focused = "" } })
         ) {
@@ -647,9 +904,12 @@ struct PhotosView: View {
         } message: { kind in
             switch kind {
             case .delete: Text("Delete “\(album)”? Originals and other albums stay intact.")
+            case .erase:
+                Text("Remove album links and picture metadata permanently? The files stay on the share.")
+            case .person: Text("The name is private to your picture library.")
             case .forget:
                 Text(
-                    "Remove \(editedPaths.count) items from your library and all your albums? Files remain on the share."
+                    "Remove \(editedPaths.count) items from Pictures? You can restore them with their albums and tags."
                 )
             case .repair: Text("Remove entries for missing originals? Check that the share is mounted first.")
             case .tags: Text("Replace tags on \(editedPaths.count) items. Separate tags with commas.")
@@ -708,13 +968,18 @@ private struct PhotoPage: View {
     @State private var image: UIImage?
     @State private var failed = false
     @GestureState private var zoom: CGFloat = 1
+    @State private var magnification: CGFloat = 1
     var body: some View {
         ZStack {
             Color.black
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().scaleEffect(max(1, zoom))
-                    .gesture(
-                        MagnifyGesture().updating($zoom) { value, scale, _ in scale = value.magnification })
+                Image(uiImage: image).resizable().scaledToFit().scaleEffect(
+                    max(1, min(6, zoom * magnification))
+                )
+                .onTapGesture(count: 2) { magnification = magnification > 1 ? 1 : 2 }
+                .gesture(
+                    MagnifyGesture().updating($zoom) { value, scale, _ in scale = value.magnification }.onEnded
+                    { magnification = max(1, min(6, magnification * $0.magnification)) })
             } else if failed {
                 Text("Preview unavailable. Open the original below.").foregroundStyle(.white).padding()
             } else {
@@ -733,6 +998,214 @@ private struct PhotoPage: View {
                 image = UIImage(data: large) ?? image
             }
             failed = image == nil
+        }
+    }
+}
+
+struct PictureLinks: View {
+    @State private var expanded = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            ForEach(PictureSection.allCases.dropFirst(), id: \.self) { section in
+                HStack {
+                    NavigationLink {
+                        PhotosView(initial: section)
+                    } label: {
+                        Label(section.rawValue, systemImage: section.symbol)
+                    }.buttonStyle(.borderless)
+                    if section == .albums {
+                        NavigationLink {
+                            PhotosView(initial: .albums, createAlbum: true)
+                        } label: {
+                            Image(systemName: "plus.circle")
+                        }.buttonStyle(.borderless).accessibilityLabel("New album")
+                    }
+                }
+            }
+        } label: {
+            NavigationLink {
+                PhotosView()
+            } label: {
+                Label("Pictures", systemImage: "photo.on.rectangle").foregroundStyle(.tint)
+            }
+        }
+    }
+}
+
+private struct PersonGroup: Identifiable {
+    let face: PhotoFace
+    let picture: Picture
+    let index: Int
+    var id: String { face.id }
+    var label: String { face.name.isEmpty ? "Person \(index)" : face.name }
+}
+private struct PersonPortrait: View {
+    @EnvironmentObject var model: Library
+    let group: PersonGroup
+    @State private var portrait: UIImage?
+    var body: some View {
+        Group {
+            if let portrait {
+                Image(uiImage: portrait).resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle").resizable().foregroundStyle(.secondary)
+            }
+        }.clipShape(Circle()).task(id: group.id) {
+            let b = group.face.bounds
+            guard b.count == 4, let drive = model.drive,
+                let bytes = try? await drive.preview(model.photoRoot, group.picture.path),
+                let cg = UIImage(data: bytes)?.cgImage
+            else { return }
+            let width = Double(cg.width)
+            let height = Double(cg.height)
+            let side = max(width * b[2], height * b[3]) * 1.5
+            let rect = CGRect(
+                x: (b[0] + b[2] / 2) * width - side / 2, y: (b[1] + b[3] / 2) * height - side / 2, width: side,
+                height: side)
+            if let crop = cg.cropping(to: rect) { portrait = UIImage(cgImage: crop) }
+        }
+    }
+}
+private struct PictureInformation: View {
+    let picture: Picture
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Picture") {
+                    Text(picture.name.isEmpty ? picture.file : picture.name)
+                    LabeledContent("Taken", value: picture.captured.replacingOccurrences(of: "T", with: " "))
+                    LabeledContent(
+                        "Uploaded from", value: picture.device.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown")
+                }
+                if let point = picture.location {
+                    Section("Location") {
+                        Map(
+                            initialPosition: .region(
+                                .init(center: point, latitudinalMeters: 3000, longitudinalMeters: 3000))
+                        ) {
+                            Marker(picture.name, coordinate: point)
+                        }.frame(height: 200)
+                    }
+                }
+                Section("People") {
+                    ForEach(Array((picture.faces ?? []).enumerated()), id: \.offset) { i, face in
+                        let group = PersonGroup(face: face, picture: picture, index: i + 1)
+                        HStack {
+                            PersonPortrait(group: group).frame(width: 42, height: 42)
+                            Text(group.label)
+                        }
+                    }
+                    if picture.faces?.isEmpty != false {
+                        Text(picture.scanned == true ? "No faces detected" : "Not analyzed").foregroundStyle(
+                            .secondary)
+                    }
+                }
+                Section("EXIF") {
+                    ForEach((picture.exif ?? [:]).keys.sorted(), id: \.self) { key in
+                        LabeledContent(key, value: picture.exif?[key]?.text ?? "")
+                    }
+                }
+            }.navigationTitle("Information").navigationBarTitleDisplayMode(.inline).toolbar {
+                Button("Done") { dismiss() }
+            }
+        }
+    }
+}
+
+private struct QuickEdit: View {
+    @EnvironmentObject var model: Library
+    @Environment(\.dismiss) var dismiss
+    let picture: Picture
+    let album: String
+    @State private var image: UIImage?
+    @State private var error = ""
+    @State private var crop: CGFloat = 1
+    @State private var x: CGFloat = 0.5
+    @State private var y: CGFloat = 0.5
+    @State private var turns = 0
+    @State private var loading = false
+    private func render(_ original: UIImage, scale: CGFloat) -> UIImage {
+        let w = original.size.width * scale
+        let h = original.size.height * scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let target = CGSize(
+            width: round((turns % 2 == 0 ? w : h) * crop), height: round((turns % 2 == 0 ? h : w) * crop))
+        return UIGraphicsImageRenderer(size: target, format: format).image { context in
+            context.cgContext.translateBy(x: target.width / 2, y: target.height / 2)
+            context.cgContext.rotate(by: CGFloat(turns) * CGFloat.pi / 2)
+            original.draw(
+                in: CGRect(
+                    x: -w * (x * (1 - crop) + crop / 2), y: -h * (y * (1 - crop) + crop / 2), width: w,
+                    height: h))
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            VStack {
+                if let image {
+                    Image(uiImage: render(image, scale: min(1, 960 / max(image.size.width, image.size.height))))
+                        .resizable().scaledToFit()
+                    Spacer()
+                    Button("Rotate", systemImage: "rotate.right") { turns = (turns + 1) % 4 }
+                    HStack {
+                        Text("Crop")
+                        Slider(value: $crop, in: 0.1...1)
+                    }
+                    if crop < 1 {
+                        HStack {
+                            Text("Horizontal")
+                            Slider(value: $x)
+                        }
+                        HStack {
+                            Text("Vertical")
+                            Slider(value: $y)
+                        }
+                    }
+                } else if error.isEmpty {
+                    ProgressView()
+                }
+                if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            }.padding().navigationTitle("Edit picture").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save copy") {
+                            guard let image, let drive = model.drive else { return }
+                            loading = true
+                            let root = model.photoRoot
+                            Task {
+                                defer { loading = false }
+                                do {
+                                    guard let bytes = render(image, scale: 1).pngData() else {
+                                        throw DriveError.invalid
+                                    }
+                                    let date = DateFormatter()
+                                    date.locale = Locale(identifier: "en_US_POSIX")
+                                    date.dateFormat = "yyyy/MM/dd"
+                                    let taken = date.date(from: String(picture.path.prefix(10))) ?? Date()
+                                    let name = (picture.name as NSString).deletingPathExtension + "-edited.png"
+                                    try await drive.ingest(
+                                        bytes, root: root, date: taken, album: album, name: name)
+                                    try await model.reloadPhotos()
+                                    dismiss()
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }.disabled(image == nil || loading || (turns == 0 && crop == 1))
+                    }
+                }.task {
+                    guard let drive = model.drive else { return }
+                    do {
+                        let file = try await drive.download(
+                            [model.photoRoot] + picture.path.components(separatedBy: "/"))
+                        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                        guard let photo = UIImage(contentsOfFile: file.path),
+                            photo.size.width * photo.size.height <= 64_000_000
+                        else { throw DriveError.invalid }
+                        image = photo
+                    } catch { self.error = error.localizedDescription }
+                }
         }
     }
 }

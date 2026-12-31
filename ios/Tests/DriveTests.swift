@@ -62,7 +62,8 @@ extension DriveTests {
             XCTAssertEqual(roots.first?.id, "Photos")
             let data = UIGraphicsImageRenderer(size: CGSize(width: 50, height: 50)).pngData { _ in }
             let date = Date()
-            try await client.photoChange(root: "Photos", fields: ["action": "album", "name": "Travel + family"])
+            try await client.photoChange(
+                root: "Photos", fields: ["action": "album", "name": "Travel + family"])
             let imported = try await client.ingest(
                 data, root: "Photos", date: date, album: "Travel + family", name: "Sunny.png")
             let repeated = try await client.ingest(data, root: "Photos", date: date.addingTimeInterval(-172800))
@@ -85,6 +86,16 @@ extension DriveTests {
             XCTAssertTrue(photo.favorite)
             XCTAssertEqual(photo.tags, "Italy, Day")
             XCTAssertEqual(photo.name, "Sunny.png")
+            XCTAssertFalse(try XCTUnwrap(photo.device).isEmpty)
+            try await client.photoChange(root: "Photos", fields: ["action": "trash", "path": imported])
+            let trash = try await JSONDecoder().decode(
+                Catalogue.self, from: client.send(["api", "photos", "Photos"]).0)
+            XCTAssertEqual(trash.deleted?.first?.path, imported)
+            XCTAssertEqual(trash.albums.first?.paths, [])
+            try await client.photoChange(root: "Photos", fields: ["action": "restore", "path": imported])
+            let restored = try await JSONDecoder().decode(
+                Catalogue.self, from: client.send(["api", "photos", "Photos"]).0)
+            XCTAssertEqual(restored.albums.first?.cover, imported)
             XCTAssertEqual(library.albums.first?.name, "Trip")
             XCTAssertEqual(library.albums.first?.cover, imported)
             XCTAssertEqual(library.albums.first?.paths, [imported])

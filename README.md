@@ -35,9 +35,9 @@ We are not trying to replace Nextcloud, Dropbox, or a full document collaboratio
 
 ![NASDrive file manager showing thumbnails, folder navigation, and details](docs/assets/screenshots/main-app.png)
 
-## Photos
+## Pictures
 
-Open **Photos** from the web account menu or visit `/photos`. Choose a writable share, then drop in pictures or select **From share** to import existing files. The [photo library](docs/photos.md) syncs albums, tags, favorites and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
+Open **Pictures** below **Personal** in the sidebar or visit `/photos`. Choose a writable share, then drop in pictures or select **From share** to import existing files. The [photo library](docs/photos.md) syncs albums, people, favorites, tags and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
 
 ## iPhone and iPad
 

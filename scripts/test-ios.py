@@ -27,6 +27,12 @@ def smoke(directory):
                COMMON_FOLDERS=json.dumps({"Photos": str(photos)}),
                DISABLE_PASSKEYS="1", SFTP_ENABLED="false", NO_SERVER_SIDE_EXECUTION="0")
 
+    if os.environ.get("DRIVE_WEB_TEST"):
+        (directory/"homes").mkdir()
+        env["HOME_FOLDER_ROOT"]=str(directory/"homes")
+    if os.environ.get("NASDRIVE_FACE_MODELS"):
+        env["NASDRIVE_FACE_MODELS"]=os.environ["NASDRIVE_FACE_MODELS"]
+
     def request(method, path, body=None, cookie="", expected=200):
         headers = {"X-NasFiles-Request": "1"}
         if cookie:
@@ -108,7 +114,8 @@ def smoke(directory):
             "folder_permissions":{"Photos":{"read":True,"write":False,"share":False}}
         },device)[0])
         _, reader_cookie = request("POST","/auth/local/login",{"username":"viewer","password":reader["password"]})
-        assert json.loads(request("GET",route,cookie=reader_cookie)[0])=={"photos":[],"albums":[]}
+        private=json.loads(request("GET",route,cookie=reader_cookie)[0])
+        assert all(private[key]==[] for key in ["photos","albums","deleted"])
         assert json.loads(request("GET","/api/photos",cookie=reader_cookie)[0])["root"] is None
         request("POST",route,dict(action="delete_album",name="Trip"),reader_cookie,403)
         request("POST",route+"/import",data,reader_cookie,403)
@@ -129,6 +136,12 @@ def smoke(directory):
         change("add", name="Trip", path=other)
         change("add", name="Trip", path=other)
         assert set(catalogue()["albums"][1]["paths"]) == {path, other}
+        change("trash",path=other)
+        assert catalogue()["deleted"][0]["path"]==other
+        assert catalogue()["albums"][1]["paths"]==[path]
+        change("restore",path=other)
+        assert set(catalogue()["albums"][1]["paths"]) == {path, other}
+        assert len({p["checksum"] for p in catalogue()["photos"]})==1
         change("remove", name="Trip", path=other)
         assert catalogue()["albums"][1]["paths"] == [path]
         change("forget", path=other)
@@ -163,7 +176,7 @@ def smoke(directory):
             heic = directory / "test.heic"
             video = directory / "test.mp4"
             subprocess.run(["magick", str(photos / "arrival.png"), "-resize", "240x240", str(picture)], check=True)
-            subprocess.run(["exiftool", "-DateTimeOriginal=2020:03:21 17:20:00", str(picture)], check=True)
+            subprocess.run(["exiftool", "-DateTimeOriginal=2020:03:21 17:20:00", "-GPSLatitude=51.2", "-GPSLatitudeRef=N", "-GPSLongitude=7.1", "-GPSLongitudeRef=E", "-Model=Test camera", str(picture)], check=True)
             if sys.platform=="darwin":
                 subprocess.run(["sips", "-s","format","heic",str(picture),"--out",str(heic)],check=True)
             else:
@@ -171,21 +184,41 @@ def smoke(directory):
             subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=green:s=160x120:d=2","-c:v","libx264","-metadata","creation_time=2020-03-21T17:20:00Z",str(video)],check=True)
             for original in (picture,heic,video):
                 payload = original.read_bytes()
-                imported = json.loads(request("POST", route+"/import?name="+original.name+"&date=2019-01-02", payload, device)[0])
+                imported = json.loads(request("POST", route+"/import?name="+original.name+"&date=2019-01-02&device=Test%20phone", payload, device)[0])
                 key = imported["path"]
                 assert imported["thumbnail_ready"], imported
                 assert (photos / key).read_bytes() == payload
                 if original in (picture,video):
                     assert key.startswith("2020/03/21/"), key
                     assert next(p for p in catalogue()["photos"] if p["path"] == key)["captured"] == "2020-03-21T17:20:00"
+                if original == picture:
+                    entry=next(p for p in catalogue()["photos"] if p["path"] == key)
+                    assert entry["device"]=="Test phone"
+                    assert entry["exif"]["GPSLatitude"]==51.2 and entry["exif"]["Model"]=="Test camera",entry
+                    assert "SourceFile" not in entry["exif"]
                 thumb = request("GET", "/api/files/Photos/thumbnail?w=480&format=jpeg&path="+key, cookie=device)[0]
                 assert thumb.startswith(bytes.fromhex("ffd8"))
                 print("Photo import", original.name, key[:10], len(thumb), "thumbnail bytes")
                 change("forget",path=key)
             assert len(catalogue()["photos"])==1
+        if sample := os.environ.get("DRIVE_FACE_TEST"):
+            composite=directory/"faces.jpg"
+            subprocess.run(["magick",sample,"-crop","140x140+170+70","+repage","-duplicate","1","+append",str(composite)],check=True)
+            subprocess.run(["exiftool","-GPSLatitude=51.2","-GPSLatitudeRef=N","-GPSLongitude=7.1","-GPSLongitudeRef=E",str(composite)],check=True)
+            result=json.loads(request("POST",route+"/import?name=faces.jpg",composite.read_bytes(),device)[0])
+            def faces():
+                return next(p for p in catalogue()["photos"] if p["path"]==result["path"])["faces"]
+            first,second=faces()[:2]
+            assert "embedding" not in first and first["id"]!=second["id"]
+            change("name_person",person=first["id"],name="Test person")
+            change("merge_people",person=second["id"],target=first["id"])
+            assert {f["name"] for f in faces()}=={"Test person"}
+            change("forget",path=result["path"])
+            print("Local face detection, naming and merging passed")
         if os.environ.get("DRIVE_WEB_TEST"):
             subprocess.run(["node", "scripts/test-photos.cjs"], check=True,
-                env={**os.environ,"DRIVE_URL":f"http://{bind}","DRIVE_COOKIE":device})
+                env={**os.environ,"DRIVE_URL":f"http://{bind}","DRIVE_COOKIE":device, "DRIVE_GROUP_FILE":str(composite) if sample else "",
+                     "DRIVE_VIDEO_FILE":str(video) if os.environ.get("DRIVE_MEDIA_TEST") else ""})
         request("POST", "/auth/logout", cookie=device, expected=307)
         request("GET", "/api/me", cookie=device, expected=401)
         if simulator := os.environ.get("DRIVE_SIMULATOR"):

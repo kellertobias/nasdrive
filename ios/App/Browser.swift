@@ -79,6 +79,10 @@ struct Browser: View {
         guard let drive = model.drive else { return }
         do {
             files = try await drive.list(parent.parts)
+            if parent.parts.isEmpty, let home = files.firstIndex(where: { $0.parts == ["~"] }) {
+                let item = files.remove(at: home)
+                files.insert(item, at: 0)
+            }
             failure = nil
         } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
@@ -133,6 +137,7 @@ struct Browser: View {
                     Button("Retry") { Task { await refresh() } }
                 }
             }
+            if parent.parts.isEmpty && search.isEmpty && files.first?.parts.first != "~" { PictureLinks() }
             ForEach(filtered) { file in
                 Group {
                     if file.folder {
@@ -153,6 +158,11 @@ struct Browser: View {
                         }.buttonStyle(.plain)
                     }
                 }.contextMenu { actions(file) }
+                if parent.parts.isEmpty && search.isEmpty && file.id == files.first?.id
+                    && file.parts.first == "~"
+                {
+                    PictureLinks()
+                }
             }
         }.disabled(busy)
             .overlay {
@@ -161,7 +171,7 @@ struct Browser: View {
                         ProgressView()
                         Button("Cancel") { operation?.cancel() }
                     }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                } else if failure == nil && filtered.isEmpty {
+                } else if failure == nil && filtered.isEmpty && (!parent.parts.isEmpty || !search.isEmpty) {
                     ContentUnavailableView(search.isEmpty ? "No files" : "No matches", systemImage: "folder")
                 }
             }

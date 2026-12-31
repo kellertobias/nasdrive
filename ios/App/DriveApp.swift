@@ -23,7 +23,7 @@ import SwiftUI
                 if let drive = model.drive {
                     TabView {
                         Tab("Files", systemImage: "folder") { NavigationStack { Browser(parent: .root) } }
-                        Tab("Photos", systemImage: "photo.stack") { NavigationStack { PhotosView() } }
+                        Tab("Pictures", systemImage: "photo.on.rectangle") { NavigationStack { PhotosView() } }
                         Tab("Offline", systemImage: "arrow.down.circle") { NavigationStack { OfflineView() } }
                         Tab("Web", systemImage: "safari") { WebClient(drive: drive).id(drive.account.cookie) }
                         Tab("Settings", systemImage: "gearshape") { NavigationStack { SettingsView() } }
@@ -392,6 +392,7 @@ struct SignIn: View {
 }
 
 struct SettingsView: View {
+    @AppStorage("picture-device") private var uploadDevice = ""
     @EnvironmentObject var model: Library
     @State private var confirm = false
     var body: some View {
@@ -409,6 +410,10 @@ struct SettingsView: View {
                     ForEach(model.roots.filter(\.writable)) { Text($0.name).tag($0.id) }
                 }
                 if model.roots.contains(where: { $0.id == model.photoRoot && $0.writable }) {
+                    TextField("Upload device (optional)", text: $uploadDevice)
+                        .onChange(of: uploadDevice) { _, value in
+                            if value.utf8.count > 100 { uploadDevice = String(value.dropLast()) }
+                        }
                     Toggle(
                         "Include videos and Live Photo motion",
                         isOn: Binding(get: { model.includeMovies }, set: model.setMovies))
@@ -458,7 +463,7 @@ struct PrivacyView: View {
             }
             Section("Files and photos") {
                 Text(
-                    "The app sends files you upload or edit to that server. Photo backup is optional. When enabled, it sends accessible original images and, if selected, videos and Live Photo motion to your share. Files may include location and camera information. Anyone with access to the share may read them. Your server stores tags and album membership."
+                    "The app sends files you upload or edit to that server. Photo backup is optional. When enabled, it sends accessible original images and, if selected, videos and Live Photo motion to your share. Files may include location and camera information. Anyone with access to the share may read them. Your server can store upload labels, tags, GPS information, face matching data and names. Face grouping runs on the server. Maps use Apple Maps. Forget permanently removes the catalogue entry and leaves the original file on the share."
                 )
                 Text(
                     "Turn off backup in Settings or change Photos access in iOS Settings. This stops future backups. To delete uploaded files, remove them from the server. Ask your server administrator about logs, backups and account deletion."

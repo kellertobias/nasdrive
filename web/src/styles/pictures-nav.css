@@ -1,0 +1,59 @@
+.pictures-nav {
+  font-size: var(--text-sm);
+  color: var(--color-sidebar-fg);
+  line-height: 1.35;
+}
+.pictures-nav > div:first-child,
+.pictures-nav > [role="group"] > div {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 8px;
+  min-height: 34px;
+}
+.pictures-nav > [role="group"] > div {
+  padding-left: 54px;
+}
+.pictures-nav.column > [role="group"] > div {
+  padding-left: 28px;
+}
+.pictures-nav a,
+.pictures-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.pictures-nav a {
+  flex: 1;
+  padding: 8px 0;
+}
+.pictures-nav button,
+.pictures-nav a.nav-plus {
+  flex: none;
+  padding: 4px;
+  justify-content: center;
+  color: var(--color-fg-muted);
+  border-radius: 5px;
+}
+.pictures-nav > div:first-child:hover,
+.pictures-nav > [role="group"] > div:hover,
+.pictures-nav button:hover,
+.pictures-nav a.nav-plus:hover {
+  background: var(--color-sidebar-hover);
+}
+.pictures-nav div.here,
+.pictures-nav div.here:hover {
+  color: var(--color-accent);
+  background: var(--color-sidebar-active);
+  font-weight: 600;
+}
+.pictures-nav > div:first-child a span {
+  color: var(--color-accent);
+}

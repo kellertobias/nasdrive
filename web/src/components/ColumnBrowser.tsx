@@ -1,3 +1,4 @@
+import {PicturesNav} from "./PicturesNav";
 import {
   Fragment,
   useCallback,
@@ -125,7 +126,7 @@ function isSpaceKey(key: string) {
 }
 
 export function ColumnBrowser({
-  roots,
+  roots: shares,
   activeRoot,
   activePath,
   currentListing,
@@ -142,6 +143,10 @@ export function ColumnBrowser({
   onDisplayPathChange,
   onActiveFolderPathChange,
 }: ColumnBrowserProps) {
+  const roots = useMemo(() => [
+    ...shares.filter((root) => root.kind === "home"),
+    ...shares.filter((root) => root.kind !== "home"),
+  ], [shares]);
   const {
     selectedPaths,
     select,
@@ -544,6 +549,7 @@ export function ColumnBrowser({
         }}
       >
         <div style={columnTitleStyle}>Shares</div>
+        {!roots.some(r=>r.kind==="home") && <PicturesNav column/>}
         {roots.map((share, index) => {
           const active = share.key === activeRoot;
           const focused = focus.kind === "share" && focus.index === index;
@@ -592,6 +598,7 @@ export function ColumnBrowser({
                 <span style={truncateStyle}>{share.display_name}</span>
                 <UsageRing usage={share.usage} />
               </button>
+              {share.kind==="home" && <PicturesNav column/>}
             </Fragment>
           );
         })}

@@ -1,3 +1,4 @@
+import {PicturesNav} from "./PicturesNav";
 import { useQuery } from "@tanstack/react-query";
 import api from "../api/client";
 import type { Root, FileEntry, CustomLink } from "../api/client";
@@ -20,6 +21,7 @@ import {
 } from "../lib/transferJobs";
 
 interface FolderTreeProps {
+  pictures?:React.ReactNode;
   roots: Root[];
   activeRoot: string;
   activePath: string;
@@ -53,7 +55,8 @@ function partitionRoots(roots: Root[]): {
   const indexByName = new Map<string, number>();
   for (const root of roots) {
     if (!root.group) {
-      ungrouped.push(root);
+      if (root.kind === "home") ungrouped.unshift(root);
+      else ungrouped.push(root);
       continue;
     }
     let idx = indexByName.get(root.group);
@@ -75,6 +78,7 @@ function partitionRoots(roots: Root[]): {
  * transfer progress polling that happened on a timer.
  */
 function FolderTreeImpl({
+  pictures=<PicturesNav/>,
   roots,
   activeRoot,
   activePath,
@@ -87,6 +91,7 @@ function FolderTreeImpl({
   const renderRoot = (root: Root) => (
     <TreeRoot
       key={root.key}
+      pictures={root.kind==="home"?pictures:null}
       root={root}
       isActive={root.key === activeRoot}
       activePath={root.key === activeRoot ? activePath : ""}
@@ -102,6 +107,7 @@ function FolderTreeImpl({
       aria-label="Folder tree"
       style={{ userSelect: "none", width: "100%", overflow: "hidden" }}
     >
+      {!ungrouped.some(r=>r.kind==="home")&&pictures}
       {ungrouped.map(renderRoot)}
       {groups.map((group) => (
         <TreeGroup
@@ -260,6 +266,7 @@ function TreeGroup({
 }
 
 interface TreeRootProps {
+  pictures?:React.ReactNode;
   root: Root;
   isActive: boolean;
   activePath: string;
@@ -273,6 +280,7 @@ interface TreeRootProps {
 }
 
 function TreeRoot({
+  pictures,
   root,
   isActive,
   activePath,
@@ -431,6 +439,7 @@ function TreeRoot({
         )}
       </button>
 
+      {pictures}
       {expanded && (
         <div
           role="group"
