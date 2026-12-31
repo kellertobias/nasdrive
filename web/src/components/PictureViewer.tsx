@@ -165,7 +165,10 @@ export function PictureViewer({
         new File([blob], title(photo).replace(/\.[^.]+$/, "") + "-edited.png", {
           type: "image/png",
           lastModified: Date.parse(
-            photo.path.slice(0, 10).replaceAll("/", "-"),
+            photo.path
+              .replace(/^Pictures\//, "")
+              .slice(0, 10)
+              .replaceAll("/", "-"),
           ),
         }),
       );
@@ -333,7 +336,10 @@ export function PictureViewer({
         <div className="picture-details">
           <h2>Information</h2>
           <strong>{title(photo)}</strong>
-          <p>{photo.captured?.replace("T", " ") || photo.path.slice(0, 10)}</p>
+          <p>
+            {photo.captured?.replace("T", " ") ||
+              photo.path.replace(/^Pictures\//, "").slice(0, 10)}
+          </p>
           <p>Uploaded from {photo.device || "an unknown device"}</p>
           {photo.tags && <p>{photo.tags}</p>}
           <h3>Location</h3>

@@ -974,6 +974,7 @@ export const api = {
     root: string,
     path: string,
     opts: {
+      album?:boolean;
       target_kind: "public" | "guest";
       password?: string;
       allow_upload: boolean;

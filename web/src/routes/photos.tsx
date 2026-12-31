@@ -1,4 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ShareDialog } from "../components/ShareDialog";
+import {
+  browserDevice,
+  usePictureSettings,
+  isMedia,
+  saveSource,
+} from "../lib/pictureSettings";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   lazy,
@@ -65,33 +72,6 @@ function initialSection(): Section {
     (hash === "new" ? "albums" : "pictures")
   );
 }
-function browserDevice() {
-  const a = navigator.userAgent;
-  const platform = /iPad/.test(a)
-    ? "iPad"
-    : /iPhone/.test(a)
-      ? "iPhone"
-      : /Android/.test(a)
-        ? "Android"
-        : /Macintosh/.test(a)
-          ? "Mac"
-          : /Windows/.test(a)
-            ? "Windows"
-            : /Linux/.test(a)
-              ? "Linux"
-              : "Web";
-  const browser = /Edg\//.test(a)
-    ? "Edge"
-    : /Chrome\//.test(a)
-      ? "Chrome"
-      : /Firefox\//.test(a)
-        ? "Firefox"
-        : /Safari\//.test(a)
-          ? "Safari"
-          : "Browser";
-  return platform + " · " + browser;
-}
-
 export const Route = createFileRoute("/photos")({ component: Photos });
 const endpoint = (root: string) => "/api/photos/" + encodeURIComponent(root);
 const message = (error: unknown) =>
@@ -102,82 +82,18 @@ function Photos() {
     queryFn: api.me,
     retry: false,
   });
-  const client = useQueryClient();
-  const settings = useQuery({
-    queryKey: ["photo-settings"],
-    queryFn: () => apiFetch<{ root: string | null }>("/api/photos"),
-  });
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const settings = usePictureSettings();
   const root = settings.data?.root || "";
   const current = user?.roots.find((r) => r.key === root);
   const [busy, setBusy] = useState(false);
-  async function choose(next: string) {
-    setError("");
-    setSaving(true);
-    try {
-      await apiFetch("/api/photos", {
-        method: "PUT",
-        body: JSON.stringify({ root: next }),
-      });
-      client.setQueryData(["photo-settings"], { root: next });
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-  const [device, setDevice] = useState(
-    () => localStorage.getItem("picture-device") || "",
-  );
-  const share = (
-    <>
-      <label>
-        Photos share{" "}
-        <select
-          aria-label="Photos share"
-          disabled={saving || busy || settings.isPending}
-          value={root}
-          onChange={(e) => void choose(e.target.value)}
-        >
-          <option value="">Off</option>
-          {user?.roots
-            .filter((r) => r.caps.write || r.key === root)
-            .map((r) => (
-              <option key={r.key} value={r.key}>
-                {r.display_name}
-              </option>
-            ))}
-        </select>
-      </label>
-      {root && (
-        <details className="upload-device">
-          <summary>Upload device</summary>
-          <input
-            aria-label="Device label"
-            maxLength={24}
-            placeholder={browserDevice()}
-            value={device}
-            onChange={(e) => {
-              setDevice(e.target.value);
-              localStorage.setItem("picture-device", e.target.value);
-            }}
-          />
-        </details>
-      )}
-    </>
-  );
   return (
     <div className="photos-shell">
       <TopBar user={user ?? null} currentRoot={root} />
-      {(error || settings.error) && (
-        <p role="alert">{error || message(settings.error)}</p>
-      )}
+      {settings.error && <p role="alert">{message(settings.error)}</p>}
       {current ? (
         <Gallery
           key={root}
           user={user}
-          share={share}
           root={root}
           writable={current.caps.write}
           busy={busy}
@@ -191,13 +107,12 @@ function Photos() {
             </Sidebar>
             <main className="photos-empty">
               <Icon name="image" size={48} />
-              <h1>Choose a photos share</h1>
-              {share}
-              <p>
-                Choose a writable share to start your library. Originals are
-                visible to everyone who can read the share. Your albums and tags
-                are private to your account.
-              </p>
+              <h1>Pictures is not available</h1>
+              {user?.is_admin ? (
+                <a href="/profile#pictures">Configure Pictures in Settings</a>
+              ) : (
+                <p>Ask an administrator for access to the picture library.</p>
+              )}
             </main>
           </div>
         )
@@ -243,7 +158,6 @@ function Thumb({
 
 function Gallery({
   user,
-  share,
   root,
   writable,
   busy,
@@ -251,13 +165,12 @@ function Gallery({
 }: {
   root: string;
   user?: UserInfo | null;
-  share: React.ReactNode;
   writable: boolean;
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
   const url = endpoint(root);
-  const [album, setAlbum] = useState("");
+  const [album, setAlbum] = useState(()=>new URLSearchParams(location.search).get("album") || "");
   const [section, setSection] = useState<Section>(initialSection);
   const [person, setPerson] = useState("");
   const favorites = section === "favorites",
@@ -298,7 +211,61 @@ function Gallery({
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
-  const [source, setSource] = useState<string | null>(null);
+  const { data: settings, refetch: refreshSettings } = usePictureSettings();
+  const canShare = !!user?.roots.find((r) => r.key === root)?.caps.share;
+  const [sharing, setSharing] = useState<{
+    path: string;
+    album: boolean;
+  } | null>(null);
+  const [params] = useState(() => new URLSearchParams(window.location.search));
+  const sources =
+    user?.roots.filter(
+      (r) => r.caps.read && (r.key === root || r.caps.share),
+    ) || [];
+  const from = sources.find((r) => r.key === params.get("from"))?.key;
+  const [sourceRoot, setSourceRoot] = useState(from || root);
+  const [single, setSingle] = useState(
+    from && params.get("kind") === "file" ? params.get("path") : "",
+  );
+  const [source, setSource] = useState<string | null>(() =>
+    writable && (from || params.has("browse"))
+      ? single
+        ? single.split("/").slice(0, -1).join("/")
+        : params.get("path") || ""
+      : null,
+  );
+  const [includeNested, setNested] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [sourceError, setSourceError] = useState("");
+  async function pinSource() {
+    if (!canRemember || source === null) return;
+    setBusy(true);
+    setSourceError("");
+    try {
+      await saveSource(root, { root: sourceRoot, path: source }, false);
+      await refreshSettings();
+    } catch (e) {
+      setSourceError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function closeImport() {
+    setSource(null);
+    setSingle("");
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.hash,
+    );
+  }
+  function openSource(r: string, path: string) {
+    setSingle("");
+    setSourceError("");
+    setSourceRoot(r);
+    setSource(path);
+  }
+
   const [job, setJob] = useState<AbortController | null>(null);
   const [dialog, setDialog] = useState<{
     label: string;
@@ -312,7 +279,7 @@ function Gallery({
     isLoading,
     refetch,
   } = useQuery({
-    queryKey: ["photos", root],
+    queryKey: ["photos", root, settings?.mode],
     queryFn: () => apiFetch<Library>(url),
     refetchInterval: busy || dialog || viewer ? false : 60000,
   });
@@ -360,17 +327,19 @@ function Gallery({
   const focus = visible[index];
   const targets = focus ? [focus.path] : selected;
   const sourceList = useQuery({
-    queryKey: ["photo-source", root, source],
+    queryKey: ["photo-source", sourceRoot, source],
     enabled: source !== null,
-    queryFn: () => api.listDirectory(root, source || ""),
+    queryFn: () => api.listDirectory(sourceRoot, source || ""),
   });
   const contents = sourceList.data?.entries || [];
-  const candidates = contents.filter(
-    (e) =>
-      !e.is_dir &&
-      /\.(jpe?g|png|heic|heif|avif|gif|webp|bmp|tiff?|arw|dng|mov|mp4)$/i.test(
-        e.name,
-      ),
+  const candidates = contents.filter((e) => !e.is_dir && isMedia(e.name));
+  const canRemember =
+    source !== null &&
+    !single &&
+    (sourceRoot !== root ||
+      (source !== "" && !(root === "~" && source === "Pictures")));
+  const saved = settings?.sources?.some(
+    (s) => s.root === sourceRoot && s.path === source,
   );
   const tags = useMemo(
     () =>
@@ -467,6 +436,7 @@ function Gallery({
         event.target instanceof HTMLSelectElement
       )
         return;
+      if (sharing) return;
       if (event.key === "Escape") setViewer("");
       if (event.key === "ArrowLeft")
         setViewer(visible[(index - 1 + visible.length) % visible.length].path);
@@ -475,7 +445,7 @@ function Gallery({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focus, index, visible, dialog]);
+  }, [focus, index, visible, dialog, sharing]);
   async function perform(task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -506,12 +476,38 @@ function Gallery({
   ) {
     for (const path of targets) await change(action, { path, ...fields });
   }
-  async function ingest(files: (File | string)[]) {
-    if (!files.length || !writable || busy) return;
-    setSource(null);
+  async function ingest(files: (File | string)[], folder = false) {
+    if ((!folder && !files.length) || !writable || busy) return;
+    if (source !== null) closeImport();
     const controller = new AbortController();
     setJob(controller);
     await perform(async () => {
+      if (folder && source !== null) {
+        if (canRemember && remember && !saved) {
+          await saveSource(root, { root: sourceRoot, path: source }, false);
+          await refreshSettings();
+        }
+        if (includeNested) {
+          const pending = [source];
+          files = [];
+          let count = 0;
+          while (pending.length) {
+            if (controller.signal.aborted) { setNotice("Stopped"); return; }
+            if (++count > 2000)
+              throw new Error("Too many folders. Choose a smaller source.");
+            const dir = pending.pop()!;
+            setNotice(
+              "Checking folder " + count + " · " + files.length + " items",
+            );
+            for (const e of (await api.listDirectory(sourceRoot, dir))
+              .entries) {
+              const path = [dir, e.name].filter(Boolean).join("/");
+              if (e.is_dir) pending.push(path);
+              else if (isMedia(e.name)) files.push(path);
+            }
+          }
+        }
+      }
       const failures: string[] = [];
       let done = 0,
         duplicates = 0;
@@ -519,8 +515,10 @@ function Gallery({
         if (controller.signal.aborted) break;
         const params = new URLSearchParams();
         if (active) params.set("album", active.name);
-        if (typeof file === "string") params.set("source", file);
-        else {
+        if (typeof file === "string") {
+          params.set("source", file);
+          params.set("source_root", sourceRoot);
+        } else {
           params.set("name", file.name);
           params.set(
             "device",
@@ -661,6 +659,12 @@ function Gallery({
         <Icon name="download" />
         ZIP
       </button>
+      {canShare && targets.length === 1 && (
+        <button onClick={() => setSharing({ album: false, path: targets[0] })}>
+          <Icon name="share2" />
+          Share
+        </button>
+      )}
       {writable && (
         <>
           <select
@@ -832,7 +836,6 @@ function Gallery({
             </div>
           </>
         )}
-        <div className="share-picker">{share}</div>
       </Sidebar>
       <main
         ref={scroller}
@@ -900,13 +903,39 @@ function Gallery({
                 <Icon name="upload" />
                 Import
               </button>
-              <button disabled={busy} onClick={() => setSource("")}>
+              <button disabled={busy} onClick={() => openSource(root, "")}>
                 From share
               </button>
             </>
           )}
         </div>
         <div className="photos-tools">
+          {writable && !!settings?.sources?.length && (
+            <details className="folder-shortcuts">
+              <summary>
+                <Icon name="folder" size={16} /> Source folders (
+                {settings.sources.length})
+              </summary>
+              <div>
+                {settings.sources.map((src) => (
+                  <button
+                    key={JSON.stringify(src)}
+                    onClick={() => openSource(src.root, src.path)}
+                  >
+                    {src.root === "~" ? "Personal" : src.root}/{src.path}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+          {active && canShare && (
+            <button
+              onClick={() => setSharing({ album: true, path: active.name })}
+            >
+              <Icon name="share2" />
+              Share album
+            </button>
+          )}
           {(section === "people" || section === "map" || duplicate) &&
             writable &&
             data?.photos.some(
@@ -1225,7 +1254,6 @@ function Gallery({
           </button>
         )}
         <output className="scroll-date" ref={dateBubble} hidden />
-        <div className="mobile-share">{share}</div>
       </main>
       {focus && (
         <PictureViewer
@@ -1253,56 +1281,181 @@ function Gallery({
           {!dialog && feedback}
         </PictureViewer>
       )}
+      {sharing && (
+        <ShareDialog
+          open
+          root={root}
+          path={sharing.path}
+          album={sharing.album}
+          isDirectory={sharing.album}
+          onClose={() => setSharing(null)}
+        />
+      )}
       {source !== null && (
         <div className="photos-modal">
-          <div role="dialog" aria-label="Import from share">
-            <h2>
-              Import from {root}/{source}
-            </h2>
-            <p>
-              Copy pictures and videos in this folder into the library. Source
-              files stay in place. Subfolders are excluded.
-            </p>
-            {source && (
-              <button
-                onClick={() =>
-                  setSource(source.split("/").slice(0, -1).join("/"))
-                }
-              >
-                Up one folder
-              </button>
+          <div
+            role="dialog"
+            className="picture-import"
+            aria-label="Import from share"
+          >
+            <h2>{single ? "Add to Pictures" : "Import from share"}</h2>
+            {!single && (
+              <>
+                {!!settings?.sources?.length && (
+                  <div className="source-list">
+                    <strong>Saved folders</strong>
+                    {settings.sources.map((src) => (
+                      <button
+                        key={JSON.stringify(src)}
+                        onClick={() => openSource(src.root, src.path)}
+                      >
+                        <Icon name="folder" />
+                        {src.root}/{src.path}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <select
+                  aria-label="Source share"
+                  value={sourceRoot}
+                  onChange={(e) => openSource(e.target.value, "")}
+                >
+                  {sources.map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.display_name}
+                    </option>
+                  ))}
+                </select>
+                {source && (
+                  <button
+                    onClick={() =>
+                      setSource(source.split("/").slice(0, -1).join("/"))
+                    }
+                  >
+                    Up one folder
+                  </button>
+                )}
+              </>
             )}
+            <strong>
+              {sourceRoot}/{single || source}
+            </strong>
             {sourceList.isFetching && <p>Loading…</p>}
+            {single ? (
+              <div className="source-single">
+                <Thumb root={sourceRoot} path={single} />
+              </div>
+            ) : (
+              !!candidates.length && (
+                <>
+                  <div className="source-thumbs">
+                    {candidates.map((entry) => {
+                      const path = [source, entry.name]
+                        .filter(Boolean)
+                        .join("/");
+                      return (
+                        <button
+                          key={entry.name}
+                          title={entry.name}
+                          aria-label={"Choose " + entry.name}
+                          onClick={() => setSingle(path)}
+                        >
+                          <Thumb root={sourceRoot} path={path} width={240} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <small>
+                    Choose an item above or import the folder below. Saved
+                    folders show current contents when opened. Only imports
+                    enter the library.
+                  </small>
+                </>
+              )
+            )}
+            {single && (
+              <button onClick={() => setSingle("")}>View folder</button>
+            )}
             {sourceList.error && (
               <p role="alert">{message(sourceList.error)}</p>
             )}
-            {contents
-              .filter((e) => e.is_dir)
-              .map((e) => (
-                <button
-                  key={e.name}
-                  onClick={() =>
-                    setSource([source, e.name].filter(Boolean).join("/"))
-                  }
-                >
-                  <Icon name="folder" />
-                  {e.name}
-                </button>
-              ))}
+            {!single && (
+              <>
+                <div className="source-list">
+                  {contents
+                    .filter((e) => e.is_dir)
+                    .map((e) => (
+                      <button
+                        key={e.name}
+                        onClick={() =>
+                          setSource([source, e.name].filter(Boolean).join("/"))
+                        }
+                      >
+                        <Icon name="folder" />
+                        {e.name}
+                      </button>
+                    ))}
+                </div>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={includeNested}
+                    onChange={(e) => setNested(e.target.checked)}
+                  />{" "}
+                  Include subfolders
+                </label>
+                {sourceError && <span role="alert">{sourceError}</span>}
+                {canRemember && !saved && !sourceList.error && (
+                  <button disabled={busy} onClick={() => void pinSource()}>
+                    Show folder in Pictures without copying
+                  </button>
+                )}
+                {canRemember && !saved && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      onChange={(e) => setRemember(e.target.checked)}
+                    />{" "}
+                    Save folder in Pictures settings
+                  </label>
+                )}
+              </>
+            )}
+            <p>
+              Copy {single ? "this item" : "photos and videos"} to{" "}
+              {root === "~" ? "Personal/Pictures" : root}
+              {active ? " and add to " + active.name : ""}. Originals stay in
+              place.{" "}
+              {root !== "~" &&
+                "Everyone with access to the destination can see the copies and their metadata."}
+            </p>
             <div className="photos-tools">
-              <button onClick={() => setSource(null)}>Cancel</button>
+              <button onClick={closeImport}>Cancel</button>
               <button
                 className="primary"
-                disabled={!candidates.length || busy}
+                disabled={
+                  busy ||
+                  sourceList.isFetching ||
+                  !!sourceList.error ||
+                  (!single && !candidates.length && !includeNested)
+                }
                 onClick={() =>
                   void ingest(
-                    candidates.map((e) =>
-                      [source, e.name].filter(Boolean).join("/"),
-                    ),
+                    single
+                      ? [single]
+                      : candidates.map((e) =>
+                          [source, e.name].filter(Boolean).join("/"),
+                        ),
+                    !single,
                   )
                 }
               >
-                Import {candidates.length} items
+                {single
+                  ? "Import item"
+                  : includeNested
+                    ? "Import folder"
+                    : "Import " + candidates.length + " items"}
               </button>
             </div>
           </div>

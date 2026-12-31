@@ -27,14 +27,15 @@ def smoke(directory):
                COMMON_FOLDERS=json.dumps({"Photos": str(photos)}),
                DISABLE_PASSKEYS="1", SFTP_ENABLED="false", NO_SERVER_SIDE_EXECUTION="0")
 
-    if os.environ.get("DRIVE_WEB_TEST"):
-        (directory/"homes").mkdir()
-        env["HOME_FOLDER_ROOT"]=str(directory/"homes")
+    (directory/"homes").mkdir()
+    env["HOME_FOLDER_ROOT"]=str(directory/"homes")
     if os.environ.get("NASDRIVE_FACE_MODELS"):
         env["NASDRIVE_FACE_MODELS"]=os.environ["NASDRIVE_FACE_MODELS"]
 
-    def request(method, path, body=None, cookie="", expected=200):
+    def request(method, path, body=None, cookie="", expected=200, bearer=None):
         headers = {"X-NasFiles-Request": "1"}
+        if bearer:
+            headers["Authorization"]="Bearer "+bearer
         if cookie:
             headers["Cookie"] = cookie
         if isinstance(body, dict):
@@ -110,10 +111,10 @@ def smoke(directory):
         def catalogue():
             return json.loads(request("GET", route, cookie=device)[0])
         reader = json.loads(request("POST", "/api/admin/users", {
-            "username":"viewer",
+            "username":"viewer","has_home":True,
             "folder_permissions":{"Photos":{"read":True,"write":False,"share":False}}
         },device)[0])
-        _, reader_cookie = request("POST","/auth/local/login",{"username":"viewer","password":reader["password"]})
+        _, reader_cookie = request("POST","/auth/local/login",{"username":"viewer","has_home":True,"password":reader["password"]})
         private=json.loads(request("GET",route,cookie=reader_cookie)[0])
         assert all(private[key]==[] for key in ["photos","albums","deleted"])
         assert json.loads(request("GET","/api/photos",cookie=reader_cookie)[0])["root"] is None
@@ -219,6 +220,76 @@ def smoke(directory):
             subprocess.run(["node", "scripts/test-photos.cjs"], check=True,
                 env={**os.environ,"DRIVE_URL":f"http://{bind}","DRIVE_COOKIE":device, "DRIVE_GROUP_FILE":str(composite) if sample else "",
                      "DRIVE_VIDEO_FILE":str(video) if os.environ.get("DRIVE_MEDIA_TEST") else ""})
+        # Global policy gates even direct requests to a previously selected root.
+        def policy(mode,root,actor=device,status=204):
+            request("PUT","/api/photos",dict(mode=mode,root=root),actor,status)
+        policy("shared","Photos",reader_cookie,403)
+        policy("shared","Photos")
+        outsider=json.loads(request("POST","/api/admin/users",{"username":"outsider","has_home":True,"folder_permissions":{}},device)[0])
+        _,outside=request("POST","/auth/local/login",{"username":"outsider","password":outsider["password"]})
+        assert json.loads(request("GET","/api/photos",cookie=outside)[0])["root"] is None
+        request("GET",route,cookie=outside,expected=403)
+        request("POST",route+"/import",data,outside,403)
+        request("POST",route+"/import?source_root=unknown&source=arrival.png",None,device,403)
+        request("POST",route+"/import?backup_mode=personal",data,device,409)
+        assert json.loads(request("GET",route,cookie=reader_cookie)[0])["photos"]==catalogue()["photos"]
+        request("POST",route,dict(action="album",name="Private"),reader_cookie,403)
+        request("GET","/api/photos/~",cookie=device,expected=403)
+        change("album",name="Live")
+        change("add",name="Live",path=path)
+        req=dict(root_key="Photos",path="Live",album=True,target_kind="guest",password="test-password",expires_in=3600)
+        request("POST","/api/shares",req,reader_cookie,403)
+        request("POST","/api/shares",dict(req,share_type="collaboration"),device,400)
+        link=json.loads(request("POST","/api/shares",req,device)[0])
+        public="/api/public/shares/"+link["token"]
+        bearer=json.loads(request("POST",public+"/auth",{"password":"test-password"})[0])["bearer"]
+        def members():
+            return json.loads(request("GET",public+"/list?path=",bearer=bearer)[0])["entries"]
+        assert [x["name"] for x in members()]==[file.name]
+        assert request("GET",public+"/download?path="+file.name,bearer=bearer)[0]==data
+        for other_name in [".cover","..%2Farrival.png",path,"arrival.png",""]:
+            request("GET",public+"/download?path="+other_name,bearer=bearer,expected=404)
+        change("remove",name="Live",path=path)
+        assert not members()
+        request("GET",public+"/download?path="+file.name,bearer=bearer,expected=404)
+        change("add",name="Live",path=path)
+        change("rename",name="Live",new_name="New name")
+        assert len(members())==1
+        change("delete_album",name="New name")
+        change("album",name="New name")
+        request("GET",public+"/list?path=",bearer=bearer,expected=404)
+        change("delete_album",name="New name")
+        (photos/"Folder").mkdir(exist_ok=True)
+        request("POST",route+"/sources",dict(root="Photos",path="Folder",remove=False),device,204)
+        sources=json.loads(request("GET","/api/photos",cookie=device)[0])["sources"]
+        assert dict(root="Photos",path="Folder") in sources
+        if os.environ.get("DRIVE_WEB_TEST"):
+            assert dict(root="Photos",path="2024") in sources
+        request("POST",route+"/sources",dict(root="Photos",path="Folder",remove=True),device,204)
+        assert dict(root="Photos",path="Folder") not in json.loads(request("GET","/api/photos",cookie=device)[0])["sources"]
+        policy("personal","~")
+        request("GET",route,cookie=device,expected=403)
+        request("POST",route+"/import",data,device,403)
+        home=json.loads(request("POST","/api/photos/~/import?date=2024-02-29",data,device)[0])
+        assert home["path"].startswith("Pictures/2024/02/29/")
+        assert len(json.loads(request("GET","/api/photos/~",cookie=device)[0])["photos"])==1
+        assert json.loads(request("GET","/api/photos/~",cookie=reader_cookie)[0])["photos"]==[]
+        request("POST","/api/photos/~/import?source_root=Photos&source=arrival.png",None,reader_cookie,403)
+        request("POST","/api/photos/~/import?source_root=Photos&source=arrival.png",None,device)
+        request("POST","/api/photos/~",dict(action="album",name="Personal"),device,204)
+        request("POST","/api/photos/~",dict(action="add",name="Personal",path=home["path"]),device,204)
+        personal=dict(req,root_key="~",path="Personal")
+        request("POST","/api/shares",personal,reader_cookie,403)
+        pl=json.loads(request("POST","/api/shares",personal,device)[0])
+        public="/api/public/shares/"+pl["token"]
+        bearer=json.loads(request("POST",public+"/auth",{"password":"test-password"})[0])["bearer"]
+        assert len(members())==1
+        assert request("GET",public+"/download?path="+members()[0]["name"],bearer=bearer)[0]==data
+        policy("off","")
+        request("GET",public+"/list?path=",bearer=bearer,expected=404)
+        request("GET","/api/photos/~",cookie=device,expected=403)
+        policy("shared","Photos")
+        print("Shared and personal library, live album link isolation and policy checks passed")
         request("POST", "/auth/logout", cookie=device, expected=307)
         request("GET", "/api/me", cookie=device, expected=401)
         if simulator := os.environ.get("DRIVE_SIMULATOR"):

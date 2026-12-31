@@ -178,6 +178,26 @@ pub async fn share_list(
         return resp;
     }
 
+    if share.root_kind.starts_with("album:") {
+        if !query.path.is_empty() {
+            return axum::http::StatusCode::NOT_FOUND.into_response();
+        }
+        let entries = match crate::api::photos::album_listing(&state, &share).await {
+            Ok(items) => items,
+            Err(e) => return e.into_response(),
+        };
+        let ip = extract_ip(&headers, state.config.trusted_proxy_depth);
+        let _ = audit::log_access(
+            &state.pool,
+            &share.id,
+            ip.as_deref(),
+            extract_user_agent(&headers),
+            "list",
+            Some(""),
+        )
+        .await;
+        return Json(serde_json::json!({"path":"","entries":entries})).into_response();
+    }
     // Resolve the path within the share
     let resolved =
         match access::resolve_share_path(&state.pool, &state.config, &share, &query.path).await {
@@ -610,6 +630,13 @@ pub async fn share_zip(
 
     let mut resolved_paths = Vec::new();
     for rel_path in &body.paths {
+        if share.root_kind.starts_with("album:") && rel_path.is_empty() {
+            match crate::api::photos::album_files(&state.pool, &state.config, &share).await {
+                Ok(files) => resolved_paths.extend(files.into_iter().map(|(_, path)| path)),
+                Err(e) => return e.into_response(),
+            }
+            continue;
+        }
         let resolved =
             match access::resolve_share_path(&state.pool, &state.config, &share, rel_path).await {
                 Ok(p) => p,

@@ -21,6 +21,7 @@ export const Route = createFileRoute("/admin")({
 });
 
 export interface AdminShare {
+  album?: boolean;
   id: string;
   owner_name: string;
   root_key: string;
@@ -1104,7 +1105,7 @@ export function SharesTab({
                       title="Open share details"
                     >
                       <code style={{ fontSize: "var(--text-xs)" }}>
-                        {s.root_key}/{s.relative_path || ""}
+                        {s.album ? "Album · " : s.root_key + "/"}{s.relative_path || ""}
                       </code>
                     </button>
                   </td>
@@ -1212,7 +1213,7 @@ export function SharesTab({
                   </td>
                   <td style={tdStyle}>
                     <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
-                      <select aria-label="Share type" value={s.share_type} disabled={isRevoked} onChange={(event) => updateShare(s, { share_type: event.target.value }).catch((error) => window.alert(String(error)))} style={{ ...actionButtonStyle, appearance: "auto" }}>
+                      <select aria-label="Share type" value={s.share_type} disabled={isRevoked || s.album} onChange={(event) => updateShare(s, { share_type: event.target.value }).catch((error) => window.alert(String(error)))} style={{ ...actionButtonStyle, appearance: "auto" }}>
                         <option value="typical">Typical</option>
                         <option value="gallery">Gallery</option>
                         <option value="dropbox">Dropbox</option>
@@ -1255,6 +1256,10 @@ function ShareDetailsPanel({ shareId }: { shareId: string }) {
 
   const openPath = () => {
     if (!share) return;
+    if (share.album) {
+      window.location.assign("/photos?album=" + encodeURIComponent(share.relative_path) + "#albums");
+      return;
+    }
     const targetPath = share.is_directory
       ? share.relative_path
       : share.relative_path.split("/").slice(0, -1).join("/");

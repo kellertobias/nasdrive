@@ -1,3 +1,4 @@
+import {usePictureSettings} from "../lib/pictureSettings";
 import api from "../api/client";
 import type { SearchResult, TransferJob, UserInfo } from "../api/client";
 import { useViewStore } from "../state/view";
@@ -62,6 +63,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
     select: (state) => state.location.pathname,
   });
   const queryClient = useQueryClient();
+  const {data:picturePolicy}=usePictureSettings(!!user);
   const [menuOpen, setMenuOpen] = useState(false);
   const [transferMenuOpen, setTransferMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -686,7 +688,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
                 </a>
               )}
 
-              <a
+              {(picturePolicy?.root || user?.is_admin) && <a
                 href="/photos"
                 style={{
                   display: "flex", alignItems: "center", gap: "var(--space-2)", width: "100%",
@@ -699,7 +701,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
                 onMouseOut={(e) => (e.currentTarget.style.background = "transparent")}
               >
                 <Icon name="pictures" size={16} /> Pictures
-              </a>
+              </a>}
 
               <a
                 href="/shares"
@@ -741,7 +743,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
                 }
               >
                 <Icon name="user" size={16} />
-                Profile
+                Settings
               </a>
 
               <button

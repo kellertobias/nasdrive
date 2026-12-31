@@ -90,6 +90,7 @@ struct Entry: Codable, Identifiable, Hashable {
     let modified: Int64
     let writable: Bool
     var label: String? = nil
+    var shareable: Bool? = nil
     var id: String { parts.joined(separator: "/") }
     var name: String { label ?? parts.last ?? "NASDrive" }
     var version: String { "\(size)-\(modified)" }
@@ -180,6 +181,7 @@ struct Drive {
         struct Caps: Decodable {
             let write: Bool
             let read: Bool
+            let share: Bool?
         }
         struct Root: Decodable {
             let key: String
@@ -200,7 +202,7 @@ struct Drive {
             return roots.map {
                 Entry(
                     parts: [$0.key], folder: true, size: 0, modified: 0, writable: $0.caps.write,
-                    label: $0.display_name)
+                    label: $0.display_name, shareable: $0.caps.share)
             }
         }
         guard let root = roots.first(where: { $0.key == key }) else { throw DriveError.status(403) }

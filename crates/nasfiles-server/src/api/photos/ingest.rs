@@ -13,6 +13,8 @@ pub struct Options {
     date: Option<String>,
     album: Option<String>,
     source: Option<String>,
+    source_root: Option<String>,
+    backup_mode: Option<String>,
     device: Option<String>,
 }
 
@@ -220,6 +222,13 @@ pub async fn import(
     Query(options): Query<Options>,
     body: Body,
 ) -> Result<Json<Value>, Status> {
+    let scope = policy::catalogue(&state.pool, &user.user_id, &root).await?;
+    if let Some(expected) = &options.backup_mode {
+        let active = policy::configured(&state.pool).await?;
+        if expected != policy::mode(active.as_deref()) {
+            return Err(Status::CONFLICT);
+        }
+    }
     let base = fs::canonicalize(writable(&state, &user, &root)?)
         .await
         .map_err(internal)?;
@@ -241,6 +250,12 @@ pub async fn import(
     }
     let mut name = options.name.unwrap_or_default();
     let body = if let Some(source) = options.source {
+        let base = policy::source_base(
+            &state,
+            &user,
+            &root,
+            options.source_root.as_deref().unwrap_or(&root),
+        )?;
         let path =
             nasfiles_core::safe_path::resolve(&base, &source).map_err(|_| Status::NOT_FOUND)?;
         let metadata = fs::metadata(&path).await.map_err(internal)?;
@@ -282,7 +297,11 @@ pub async fn import(
         .map(|dt| dt.date())
         .or(fallback)
         .unwrap_or_else(|| OffsetDateTime::now_utc().date());
-    let user = &user.user_id;
+    // A long upload may overlap an admin changing the destination policy.
+    if policy::catalogue(&state.pool, &user.user_id, &root).await? != scope {
+        return Err(Status::CONFLICT);
+    }
+    let user = &scope;
     let lock = guard(user, &root).await;
     let target = if let Some(name) = options.album {
         let dir = album(&album_root(&state, user, &root, false).await?, &name)?;
@@ -301,8 +320,17 @@ pub async fn import(
     .fetch_optional(&state.pool)
     .await
     .map_err(internal)?;
-    let path =
-        prior.unwrap_or_else(|| format!("{}/{hash}.{ext}", date.to_string().replace('-', "/")));
+    let path = prior.unwrap_or_else(|| {
+        format!(
+            "{}{}/{hash}.{ext}",
+            if scope.starts_with("personal:") {
+                "Pictures/"
+            } else {
+                ""
+            },
+            date.to_string().replace('-', "/")
+        )
+    });
     filename(&path)?;
     let captured = capture
         .map(|dt| {
@@ -312,10 +340,15 @@ pub async fn import(
         })
         .transpose()
         .map_err(internal)?
-        .unwrap_or_else(|| path[..10].replace('/', "-"));
+        .unwrap_or_else(|| path.strip_prefix("Pictures/").unwrap_or(&path)[..10].replace('/', "-"));
 
     let mut folder = base.clone();
-    for segment in path.split('/').take(3) {
+    for segment in path
+        .rsplit_once('/')
+        .ok_or(Status::BAD_REQUEST)?
+        .0
+        .split('/')
+    {
         folder.push(segment);
         directory(&folder, true).await?;
     }

@@ -1,0 +1,57 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "../api/client";
+export type Source = { root: string; path: string };
+export type Settings = {
+  root: string | null;
+  mode: "off" | "legacy" | "shared" | "personal";
+  admin: boolean;
+  configured: string | null;
+  sources: Source[];
+};
+export function usePictureSettings(enabled = true) {
+  return useQuery({
+    queryKey: ["photo-settings"],
+    queryFn: () => apiFetch<Settings>("/api/photos"),
+    enabled,
+    staleTime: 15000,
+  });
+}
+export function saveSource(root: string, src: Source, remove: boolean) {
+  return apiFetch<void>(
+    "/api/photos/" + encodeURIComponent(root) + "/sources",
+    { method: "POST", body: JSON.stringify({ ...src, remove }) },
+  );
+}
+export const pictureImport = (root: string, path: string, folder: boolean) =>
+  "/photos?" +
+  new URLSearchParams({ from: root, path, kind: folder ? "folder" : "file" });
+export const isMedia = (name: string) =>
+  /\.(jpe?g|png|heic|heif|avif|gif|webp|bmp|tiff?|arw|dng|mov|mp4)$/i.test(
+    name,
+  );
+export function browserDevice() {
+  const a = navigator.userAgent;
+  const platform = /iPad/.test(a)
+    ? "iPad"
+    : /iPhone/.test(a)
+      ? "iPhone"
+      : /Android/.test(a)
+        ? "Android"
+        : /Macintosh/.test(a)
+          ? "Mac"
+          : /Windows/.test(a)
+            ? "Windows"
+            : /Linux/.test(a)
+              ? "Linux"
+              : "Web";
+  const browser = /Edg\//.test(a)
+    ? "Edge"
+    : /Chrome\//.test(a)
+      ? "Chrome"
+      : /Firefox\//.test(a)
+        ? "Firefox"
+        : /Safari\//.test(a)
+          ? "Safari"
+          : "Browser";
+  return platform + " · " + browser;
+}

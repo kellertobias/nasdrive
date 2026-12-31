@@ -14,12 +14,14 @@ interface ShareDialogProps {
   root: string;
   path: string;
   isDirectory: boolean;
+  album?: boolean;
   onClose: () => void;
 }
 
 type TargetKind = "public" | "guest";
 
 interface ExistingShare {
+  album?: boolean;
   id: string;
   root_key: string;
   relative_path: string;
@@ -48,6 +50,7 @@ export function ShareDialog({
   root,
   path,
   isDirectory,
+  album = false,
   onClose,
 }: ShareDialogProps) {
   const [targetKind, setTargetKind] = useState<TargetKind>("public");
@@ -68,7 +71,12 @@ export function ShareDialog({
     error: string | null;
   } | null>(null);
   const [feedbackItems, setFeedbackItems] = useState<
-    Array<{ id: string; filename: string; sequence: number; note: string | null }>
+    Array<{
+      id: string;
+      filename: string;
+      sequence: number;
+      note: string | null;
+    }>
   >([]);
   const [feedbackShareId, setFeedbackShareId] = useState("");
 
@@ -96,9 +104,7 @@ export function ShareDialog({
       setError("");
       setCopied(false);
       setCreating(false);
-      if (targetKind === "guest" && !password) {
-        generatePassword();
-      }
+
       // Load existing shares
       api
         .listShares?.()
@@ -108,13 +114,14 @@ export function ShareDialog({
               !s.revoked_at &&
               (!s.expires_at || s.expires_at > Date.now()) &&
               s.root_key === root &&
-              s.relative_path === path,
+              s.relative_path === path &&
+              !!s.album === album,
           );
           setExistingShares(filtered);
         })
         .catch(() => {});
     }
-  }, [open, targetKind, password, generatePassword, root, path]);
+  }, [open, root, path, album]);
 
   useEffect(() => {
     if (!createdShareId || shareType !== "gallery") {
@@ -127,7 +134,9 @@ export function ShareDialog({
         .galleryJobs()
         .then((resp) => {
           if (cancelled) return;
-          const job = resp.jobs.find((entry) => entry.share_id === createdShareId);
+          const job = resp.jobs.find(
+            (entry) => entry.share_id === createdShareId,
+          );
           if (job) setGalleryJob(job);
         })
         .catch(() => {});
@@ -155,6 +164,7 @@ export function ShareDialog({
     setError("");
     try {
       const resp = await api.createShare(root, path, {
+        album,
         target_kind: targetKind,
         password: targetKind === "guest" ? password : undefined,
         share_type: isDirectory ? shareType : "typical",
@@ -233,7 +243,7 @@ export function ShareDialog({
     { label: "Never", value: null },
   ];
 
-  const fileName = path.split("/").pop() || root;
+  const fileName = album ? "Album · " + path : path.split("/").pop() || root;
   const shareTypeOptions: Array<{ value: ShareType; label: string }> = [
     { value: "typical", label: "Typical Share (Download)" },
     { value: "gallery", label: "Gallery" },
@@ -250,7 +260,7 @@ export function ShareDialog({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 100,
+        zIndex: 600,
       }}
       className="fade-in"
       onClick={(e) => {
@@ -301,6 +311,19 @@ export function ShareDialog({
             }}
           >
             {fileName}
+            {album && (
+              <p
+                style={{
+                  fontWeight: 400,
+                  fontSize: "var(--text-sm)",
+                  marginTop: 8,
+                  whiteSpace: "normal",
+                }}
+              >
+                The link allows downloads of current and future album members.
+                Removing a member removes it from this link.
+              </p>
+            )}
           </div>
         </div>
 
@@ -417,7 +440,7 @@ export function ShareDialog({
             </label>
             <select
               value={isDirectory ? shareType : "typical"}
-              disabled={!isDirectory}
+              disabled={!isDirectory || album}
               onChange={(e) => {
                 setShareType(e.target.value as ShareType);
                 setShareUrl("");
@@ -433,11 +456,13 @@ export function ShareDialog({
                 boxSizing: "border-box",
               }}
             >
-              {shareTypeOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
+              {shareTypeOptions
+                .filter((o) => !album || o.value === "typical")
+                .map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
             </select>
           </div>
 

@@ -1,0 +1,175 @@
+import { useState } from "react";
+import { apiFetch, type UserInfo } from "../api/client";
+import {
+  usePictureSettings,
+  saveSource,
+  pictureImport,
+  browserDevice,
+  type Settings,
+} from "../lib/pictureSettings";
+import { Icon } from "./Icon";
+import "../styles/picture-settings.css";
+
+export function PictureSettings({ user }: { user: UserInfo }) {
+  const { data, error, refetch } = usePictureSettings();
+  if (!data)
+    return <p>{error ? String(error) : "Loading Pictures settings…"}</p>;
+  return (
+    <Options
+      key={data.mode + data.root}
+      user={user}
+      settings={data}
+      refresh={refetch}
+    />
+  );
+}
+function Options({
+  user,
+  settings: s,
+  refresh,
+}: {
+  user: UserInfo;
+  settings: Settings;
+  refresh: () => Promise<unknown>;
+}) {
+  const [mode, setMode] = useState<string>(s.mode);
+  const [root, setRoot] = useState(s.configured || s.root || "");
+  const [device, setDevice] = useState(
+    () => localStorage.getItem("picture-device") || "",
+  );
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dest = mode === "personal" ? "~" : mode === "shared" ? root : "";
+  const changed = mode !== s.mode || dest !== (s.configured || "");
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section id="pictures" className="picture-settings">
+      <header>
+        <Icon name="pictures" size={20} />
+        <h2>Pictures</h2>
+        {s.root && <a href="/photos">Open Pictures</a>}
+      </header>
+      {s.admin ? (
+        <>
+          <label>
+            Library mode{" "}
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              {s.mode === "legacy" && (
+                <option value="legacy" disabled>
+                  Existing account libraries
+                </option>
+              )}
+              <option value="shared">One shared library</option>
+              <option value="personal">Personal libraries</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          {mode === "shared" && (
+            <label>
+              Pictures share
+              <select value={root} onChange={(e) => setRoot(e.target.value)}>
+                <option value="">Select a share</option>
+                {user.roots
+                  .filter((r) => r.key !== "~" && r.caps.write && r.caps.read)
+                  .map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.display_name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          <p>
+            {mode === "shared"
+              ? "Only people with access to this share can open Pictures. The first setup shares your catalogue, including albums, locations, faces and recently deleted items, with those readers. Writers can edit it."
+              : mode === "personal"
+                ? "Each account uses its own Personal/Pictures folder and private albums. People without a personal folder cannot use Pictures."
+                : mode === "legacy"
+                  ? "Choose a server-wide mode to replace individual share selection. Existing originals stay in place."
+                  : "Pictures will be unavailable for everyone. Files and existing share links remain in place."}
+          </p>
+          {changed && mode !== "legacy" && (
+            <button
+              className="apply"
+              disabled={busy || (mode === "shared" && (!root || root === "~"))}
+              onClick={() =>
+                void run(() =>
+                  apiFetch("/api/photos", {
+                    method: "PUT",
+                    body: JSON.stringify({ root: dest, mode }),
+                  }),
+                )
+              }
+            >
+              Apply to server
+            </button>
+          )}
+        </>
+      ) : (
+        <p>
+          {s.root
+            ? s.mode === "personal"
+              ? "Personal/Pictures"
+              : "Pictures share · " + s.root
+            : "Your account does not have a Pictures library."}
+        </p>
+      )}
+      <label>
+        Upload device
+        <input
+          aria-label="Upload device"
+          maxLength={64}
+          placeholder={browserDevice()}
+          value={device}
+          onChange={(e) => {
+            setDevice(e.target.value);
+            localStorage.setItem("picture-device", e.target.value);
+          }}
+        />
+      </label>
+      <p>
+        This browser uses this label for new uploads. Leave blank to use{" "}
+        {browserDevice()}.
+      </p>
+      {s.root && user.roots.some((r) => r.key === s.root && r.caps.write) && (
+        <>
+          <h3>Source folders</h3>
+          <p>
+            Choose “Add to Pictures” on a folder in Files, or browse here.
+            Import again to include new items. Removing a source keeps imported
+            pictures.
+          </p>
+          {s.sources.map((src) => (
+            <div key={JSON.stringify(src)} className="picture-source">
+              <span>
+                {src.root === "~" ? "Personal" : src.root}/{src.path}
+              </span>
+              <a href={pictureImport(src.root, src.path, true)}>
+                Review folder
+              </a>
+              <button
+                disabled={busy}
+                onClick={() => void run(() => saveSource(s.root!, src, true))}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          <a href="/photos?browse=1">Add a folder</a>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

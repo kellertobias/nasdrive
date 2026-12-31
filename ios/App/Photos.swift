@@ -3,7 +3,14 @@ import PhotosUI
 import QuickLook
 import SwiftUI
 
-struct PhotoSettings: Decodable { let root: String? }
+struct PhotoSettings: Decodable {
+    let root: String?
+    let mode: String?
+    let admin: Bool?
+}
+private extension String {
+    var pictureDate: String { hasPrefix("Pictures/") ? String(dropFirst(9)) : self }
+}
 struct PhotoFace: Decodable {
     let id: String
     let name: String
@@ -117,7 +124,7 @@ extension Drive {
         return try await ingestFile(temp, root: root, date: date, album: album, name: name)
     }
     @discardableResult func ingestFile(
-        _ file: URL, root: String, date: Date, album: String = "", name: String = ""
+        _ file: URL, root: String, date: Date, album: String = "", name: String = "", backupMode: String? = nil
     ) async throws -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -130,6 +137,7 @@ extension Drive {
             device.isEmpty ? UIDevice.current.model + " · NASDrive" : device
         }
         if !album.isEmpty { params["album"] = album }
+        params["backup_mode"] = backupMode
         var req = try request(["api", "photos", root, "import"], "POST", query: params)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await Self.transport.upload(for: req, fromFile: file)
@@ -192,7 +200,9 @@ extension Library {
         guard auth == .authorized || auth == .limited else { throw DriveError.status(403) }
         let assets =
             includeMovies ? PHAsset.fetchAssets(with: nil) : PHAsset.fetchAssets(with: .image, options: nil)
-        var saved = local.appendingPathComponent("backups-" + Data(photoRoot.utf8).hashString)
+        let destination = photoRoot
+        let mode = photoMode
+        var saved = local.appendingPathComponent("backups-" + Data((mode+"/"+destination).utf8).hashString)
         try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
@@ -221,9 +231,10 @@ extension Library {
                     try await PHAssetResourceManager.default().writeData(
                         for: resource, toFile: url, options: options)
                     try Task.checkCancellation()
+                    guard self.drive?.account == drive.account, destination == photoRoot, mode == photoMode, autoBackup else {throw CancellationError()}
                     try await drive.ingestFile(
-                        url, root: photoRoot, date: asset.creationDate ?? Date(),
-                        name: resource.originalFilename)
+                        url, root: destination, date: asset.creationDate ?? Date(),
+                        name: resource.originalFilename, backupMode: mode)
                     try Data().write(to: marker)
                 } catch DriveError.status(let code) where [413, 415, 422].contains(code) {
                     failures += 1
@@ -285,7 +296,7 @@ private struct Tile: View {
                     failed = image == nil
                 }
             } catch { failed = true }
-        }.accessibilityLabel("Photo \(picture.path.prefix(10)) \(picture.tags)")
+        }.accessibilityLabel("Photo \(picture.path.pictureDate.prefix(10)) \(picture.tags)")
     }
 }
 
@@ -329,6 +340,8 @@ struct PhotosView: View {
     @State private var editedPaths = [String]()
     @State private var prompt: Prompt?
     @State private var browse = false
+    @State private var sharing: LinkTarget?
+    private var canShare: Bool { model.roots.contains { $0.id == model.photoRoot && $0.shareable == true } }
     enum Prompt: String, Identifiable {
         case create = "New album"
         case rename = "Rename album"
@@ -364,7 +377,7 @@ struct PhotosView: View {
             guard (paths?.contains(pic.path) ?? true) && (section != .favorites || pic.favorite) else {
                 return false
             }
-            let text = "\(pic.name) \(pic.tags) \(pic.captured) \(pic.path.prefix(10))"
+            let text = "\(pic.name) \(pic.tags) \(pic.captured) \(pic.path.pictureDate.prefix(10))"
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
     }
@@ -436,6 +449,9 @@ struct PhotosView: View {
                 prompt = .erase
             }
         } else {
+            if canShare && paths.count == 1 {
+                Button("Share link",systemImage:"link") { sharing = LinkTarget(path:paths[0],album:false) }
+            }
             if let picture {
                 Button(
                     picture.favorite ? "Remove favorite" : "Favorite",
@@ -499,7 +515,7 @@ struct PhotosView: View {
                     }
                 }
         }.buttonStyle(.plain).disabled(loading).contextMenu {
-            Text(picture.name.isEmpty ? String(picture.path.prefix(10)) : picture.name)
+            Text(picture.name.isEmpty ? String(picture.path.pictureDate.prefix(10)) : picture.name)
             if !picture.tags.isEmpty { Text(picture.tags) }
             if writable && !busy { actions([picture.path], picture: picture) }
         }
@@ -516,7 +532,7 @@ struct PhotosView: View {
             if let photo {
                 Text(
                     photo.captured.isEmpty
-                        ? String(photo.path.prefix(10))
+                        ? String(photo.path.pictureDate.prefix(10))
                         : photo.captured.replacingOccurrences(of: "T", with: " ")
                 ).font(.headline)
                 if !photo.tags.isEmpty { Text(photo.tags).foregroundStyle(.secondary) }
@@ -718,7 +734,7 @@ struct PhotosView: View {
                 let components = Calendar.current.dateComponents([.year, .month], from: date)
                 return String(format: "%04d/%02d", components.year ?? 0, components.month ?? 0)
             }
-            return String(item.path.prefix(7))
+            return String(item.path.pictureDate.prefix(7))
         }
         return ScrollView {
             albumStrip
@@ -755,7 +771,7 @@ struct PhotosView: View {
         }
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visible in
             guard let item = visible.first, item.count >= 7 else { return }
-            let key = String(item.prefix(7))
+            let key = String(item.pictureDate.prefix(7))
             if key.count == 7 { scrollDate = month(key) }
         }
         .overlay(alignment: .trailing) {
@@ -776,6 +792,9 @@ struct PhotosView: View {
         .refreshable { await model.sync() }
         .searchable(text: $filter, prompt: "Names, tags or dates")
         .toolbar {
+            if current != nil && canShare {
+                Button("Share album",systemImage:"square.and.arrow.up") { sharing=LinkTarget(path:album,album:true) }
+            }
             if writable {
                 Button(selecting ? "Done" : "Select") {
                     selecting.toggle()
@@ -817,18 +836,9 @@ struct PhotosView: View {
         Group {
             if model.photoRoot.isEmpty {
                 ContentUnavailableView {
-                    Label("Choose a photos share", systemImage: "photo.stack")
+                    Label("Pictures unavailable", systemImage: "photo.stack")
                 } description: {
-                    Text(
-                        "The share is saved for your account. Originals are visible to other users of that share. Turn on automatic backup separately in Settings."
-                    )
-                } actions: {
-                    Menu("Select share") {
-                        ForEach(model.roots.filter(\.writable)) { root in
-                            Button(root.name) { model.choose(root.id) }
-                        }
-                    }.buttonStyle(.borderedProminent).disabled(
-                        busy || !model.roots.contains(where: { $0.writable }))
+                    Text(model.photoAdmin ? "Configure Pictures in Settings." : "Ask your administrator for library access.")
                 }
             } else {
                 gallery
@@ -879,13 +889,16 @@ struct PhotosView: View {
         ) { result in
             do { importURLs(try result.get()) } catch { model.error = error.localizedDescription }
         }
+        .sheet(item:$sharing) { target in
+            PictureLink(target:target,root:model.photoRoot)
+        }
         .sheet(isPresented: $browse) {
             NavigationStack {
-                ShareSource(path: []) { paths in
+                ShareSource(path: []) { sourceRoot, paths in
                     browse = false
                     let target = album
                     model.importPhotos(paths.count) { drive, root, index in
-                        var params = ["source": paths[index]]
+                        var params = ["source": paths[index],"source_root":sourceRoot]
                         if !target.isEmpty { params["album"] = target }
                         _ = try await drive.send(["api", "photos", root, "import"], "POST", query: params)
                     }
@@ -923,7 +936,7 @@ private struct ShareSource: View {
     @EnvironmentObject var model: Library
     @Environment(\.dismiss) var dismiss
     let path: [String]
-    let select: ([String]) -> Void
+    let select: (String,[String]) -> Void
     @State private var files: [Entry] = []
     @State private var failure: String?
     var body: some View {
@@ -938,24 +951,26 @@ private struct ShareSource: View {
             if let failure { Text(failure) }
             Section {
                 Button("Import \(items.count) items") {
-                    select(items.map { $0.parts.dropFirst().joined(separator: "/") })
+                    select(path.first ?? model.photoRoot,items.map { $0.parts.dropFirst().joined(separator: "/") })
                 }.disabled(items.isEmpty)
             } footer: {
                 Text(
-                    "Copies this folder’s pictures and videos. Source files stay in place. Subfolders are excluded."
+                    "Copies media into the selected library. Everyone with library access can see the copies. Source files stay in place. Subfolders are excluded."
                 )
             }
             ForEach(files.filter(\.folder)) { folder in
                 NavigationLink {
-                    ShareSource(path: path + [folder.name], select: select)
+                    ShareSource(path: folder.parts, select: select)
                 } label: {
                     Label(folder.name, systemImage: "folder")
                 }
             }
-            ForEach(items) { file in Label(file.name, systemImage: "photo") }
-        }.navigationTitle(path.last ?? model.photoRoot).toolbar { Button("Cancel") { dismiss() } }
+            ForEach(items) { file in
+                Button { select(path.first ?? model.photoRoot,[file.parts.dropFirst().joined(separator:"/")]) } label: { Label(file.name, systemImage: "photo") }
+            }
+        }.navigationTitle(path.last ?? "Choose a source").toolbar { Button("Cancel") { dismiss() } }
             .task {
-                do { files = try await model.drive?.list([model.photoRoot] + path) ?? [] } catch {
+                do { files = path.isEmpty ? model.roots.filter { $0.id == model.photoRoot || $0.shareable == true } : try await model.drive?.list(path) ?? [] } catch {
                     failure = error.localizedDescription
                 }
             }
@@ -1184,7 +1199,7 @@ private struct QuickEdit: View {
                                     let date = DateFormatter()
                                     date.locale = Locale(identifier: "en_US_POSIX")
                                     date.dateFormat = "yyyy/MM/dd"
-                                    let taken = date.date(from: String(picture.path.prefix(10))) ?? Date()
+                                    let taken = date.date(from: String(picture.path.pictureDate.prefix(10))) ?? Date()
                                     let name = (picture.name as NSString).deletingPathExtension + "-edited.png"
                                     try await drive.ingest(
                                         bytes, root: root, date: taken, album: album, name: name)
@@ -1207,5 +1222,66 @@ private struct QuickEdit: View {
                     } catch { self.error = error.localizedDescription }
                 }
         }
+    }
+}
+
+private struct LinkTarget: Identifiable {
+    let path: String
+    let album: Bool
+    var id: String { path }
+}
+private struct PictureLink: View {
+    @EnvironmentObject var model: Library
+    @Environment(\.dismiss) var dismiss
+    let target: LinkTarget
+    let root: String
+    @State private var url: URL?
+    @State private var password = ""
+    @State private var days = 1
+    @State private var busy = false
+    @State private var error = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let url {
+                    ShareLink(item:url)
+                    Text(url.absoluteString).textSelection(.enabled)
+                    Text("You can revoke this link in Shares on the web.")
+                } else {
+                    Section {
+                        SecureField("Optional password",text:$password)
+                        Picker("Expires", selection:$days) {
+                            Text("One day").tag(1)
+                            Text("One week").tag(7)
+                            Text("30 days").tag(30)
+                        }
+                    } footer: {
+                        Text(target.album ? "Anyone with the link and optional password can download current and future album members." : "Anyone with the link and optional password can download this file.")
+                    }
+                    Button("Create link") { Task { await create() } }
+                        .disabled(busy || (!password.isEmpty && password.count < 4))
+                    if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                }
+            }.navigationTitle(target.album ? "Share album" : "Share file")
+                .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+    private func create() async {
+        guard let drive=model.drive else { return }
+        busy=true
+        defer { busy=false }
+        do {
+            var req = try drive.request(["api","shares"],"POST")
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject:[
+                "root_key":root, "path":target.path, "album":target.album,
+                "target_kind":password.isEmpty ? "public":"guest",
+                "password":password, "expires_in":86400*days, "share_type":"typical"
+            ])
+            let (data,response) = try await Drive.transport.data(for:req)
+            _ = try Drive.check(response)
+            struct LinkResponse: Decodable { let url:URL }
+            url = try JSONDecoder().decode(LinkResponse.self,from:data).url
+        } catch { self.error=error.localizedDescription }
     }
 }

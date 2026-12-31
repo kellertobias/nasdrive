@@ -116,6 +116,8 @@ struct SignIn: View {
     @Published var signingIn = false
     @Published var pinned: [Entry] = []
     @Published var photoRoot = ""
+    @Published var photoMode = "legacy"
+    @Published var photoAdmin = false
     @Published var autoBackup = false
     @Published var includeMovies = false
     @Published var photoTask: Task<Void, Never>?
@@ -206,6 +208,7 @@ struct SignIn: View {
         pinned =
             (try? JSONDecoder().decode([Entry].self, from: defaults.data(forKey: key + ".pins") ?? Data()))
             ?? []
+        photoMode = defaults.string(forKey: key + ".mode") ?? "legacy"
         photoRoot = defaults.string(forKey: key + ".photos") ?? ""
         includeMovies = defaults.bool(forKey: key + ".movies")
         autoBackup = defaults.bool(forKey: key + ".auto")
@@ -238,7 +241,7 @@ struct SignIn: View {
                 try FileManager.default.removeItem(at: folder)
             }
             try Account.clear()
-            for suffix in [".pins", ".photos", ".auto", ".sync", ".movies"] {
+            for suffix in [".pins", ".photos", ".mode", ".auto", ".sync", ".movies"] {
                 defaults.removeObject(forKey: key + suffix)
             }
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID)
@@ -247,6 +250,8 @@ struct SignIn: View {
             roots = []
             library = Catalogue()
             photoRoot = ""
+            photoAdmin = false
+            photoMode = "legacy"
             autoBackup = false
             includeMovies = false
             status = ""
@@ -296,11 +301,17 @@ struct SignIn: View {
                 } catch { failures += 1 }
             }
             let settings = try await drive.send(["api", "photos"]).0
-            let remote = try JSONDecoder().decode(PhotoSettings.self, from: settings).root ?? ""
+            let policy = try JSONDecoder().decode(PhotoSettings.self, from: settings)
+            photoAdmin = policy.admin == true
+            let mode = policy.mode ?? "legacy"
+            let remote = policy.root ?? ""
+            let changed = mode != photoMode || remote != photoRoot
+            photoMode = mode
+            defaults.set(mode, forKey: key + ".mode")
             let paused =
                 autoBackup
-                && (remote != photoRoot || !roots.contains(where: { $0.id == remote && $0.writable }))
-            if remote != photoRoot || paused { applyRoot(remote) }
+                && (changed || !roots.contains(where: { $0.id == remote && $0.writable }))
+            if changed || paused { applyRoot(remote) }
             if !photoRoot.isEmpty {
                 try await reloadPhotos()
                 if autoBackup {
@@ -350,13 +361,18 @@ struct SignIn: View {
         pinned.removeAll { $0.id == item.id }
         defaults.set(try JSONEncoder().encode(pinned), forKey: key + ".pins")
     }
-    func choose(_ root: String) {
+    func choose(_ root: String, global: Bool = false) {
         guard let drive, !syncing, !importing, !updatingPhotos else { return }
         updatingPhotos = true
         Task {
             defer { updatingPhotos = false }
             do {
-                _ = try await drive.send(["api", "photos"], "PUT", json: ["root": root])
+                let mode = global ? (root.isEmpty ? "off" : root == "~" ? "personal" : "shared") : "legacy"
+                var body = ["root":root]
+                if global { body["mode"] = mode }
+                _ = try await drive.send(["api", "photos"], "PUT", json: body)
+                photoMode = mode
+                defaults.set(mode, forKey: key + ".mode")
                 applyRoot(root)
                 try await reloadPhotos()
             } catch { self.error = error.localizedDescription }
@@ -376,6 +392,7 @@ struct SignIn: View {
         defaults.set(false, forKey: key + ".auto")
     }
     func setBackup(_ enabled: Bool) async {
+        let consentMode = photoMode
         let consentRoot = photoRoot
         if enabled {
             let auth = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -384,7 +401,7 @@ struct SignIn: View {
                 return
             }
         }
-        guard consentRoot == photoRoot else { return }
+        guard consentRoot == photoRoot, consentMode == photoMode else { return }
         autoBackup = enabled
         defaults.set(enabled, forKey: key + ".auto")
         if enabled { await sync() }
@@ -395,6 +412,7 @@ struct SettingsView: View {
     @AppStorage("picture-device") private var uploadDevice = ""
     @EnvironmentObject var model: Library
     @State private var confirm = false
+    @State private var proposal: String?
     var body: some View {
         Form {
             Section("Server") {
@@ -405,9 +423,25 @@ struct SettingsView: View {
                 .disabled(model.signingIn || model.syncing || model.importing || model.updatingPhotos)
             }
             Section {
-                Picker("Photos share", selection: Binding(get: { model.photoRoot }, set: model.choose)) {
-                    Text("Off").tag("")
-                    ForEach(model.roots.filter(\.writable)) { Text($0.name).tag($0.id) }
+                LabeledContent("Pictures", value: model.photoRoot.isEmpty ? "Unavailable" : model.photoMode == "personal" ? "Personal/Pictures" : model.photoRoot)
+                if model.photoAdmin {
+                    Menu("Configure server library") {
+                        Button("Personal libraries") { proposal = "~" }
+                        ForEach(model.roots.filter { $0.writable && $0.id != "~" }) { root in
+                            Button("Shared · " + root.name) { proposal = root.id }
+                        }
+                        Button("Off",role:.destructive) { proposal = "" }
+                    }
+                    .confirmationDialog("Change Pictures for all accounts?", isPresented: Binding(get:{proposal != nil}, set:{if !$0 { proposal = nil }}),presenting:proposal) { root in
+                        Button("Apply to server") { model.choose(root, global: true) }
+                    } message: { root in
+                        Text(root == "~" ? "Use each account’s Personal/Pictures folder." : root.isEmpty ? "Turn off Pictures for everyone. Files will stay in place." : "Use "+root+" for everyone with access to that share. First setup shares your catalogue including albums, locations, faces and recently deleted items.")
+                    }
+                } else if model.photoMode == "legacy" {
+                    Picker("Photos share", selection: Binding(get: {model.photoRoot}, set: {model.choose($0)})) {
+                        Text("Off").tag("")
+                        ForEach(model.roots.filter(\.writable)) { Text($0.name).tag($0.id) }
+                    }
                 }
                 if model.roots.contains(where: { $0.id == model.photoRoot && $0.writable }) {
                     TextField("Upload device (optional)", text: $uploadDevice)
@@ -424,7 +458,7 @@ struct SettingsView: View {
                 }
             } footer: {
                 Text(
-                    "The share is saved to your account. Backup is specific to this device. It uploads accessible originals, including existing images and optional videos, to the share. Others with access may see location metadata. Deletions stay local."
+                    "Library mode is configured by the administrator. Backup is specific to this device. It uploads accessible originals, including existing images and optional videos, to the share. Others with access may see location metadata. Deletions stay local."
                 )
             }
             .disabled(model.syncing || model.importing || model.updatingPhotos)

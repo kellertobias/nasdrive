@@ -1,3 +1,4 @@
+import { usePictureSettings } from "../lib/pictureSettings";
 import { useState, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import "../styles/pictures-nav.css";
@@ -17,6 +18,8 @@ export function PicturesNav({
   column?: boolean;
 }) {
   const [open, setOpen] = useState(!!section);
+  const { data } = usePictureSettings();
+  if (data && !data.root && !data.admin) return null;
   return (
     <div
       className={"pictures-nav" + (column ? " column" : "")}

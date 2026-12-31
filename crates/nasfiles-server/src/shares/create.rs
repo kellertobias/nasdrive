@@ -47,11 +47,27 @@ pub async fn create_share(
     let root_path = roots::resolve_root(config, user, &request.root_key, roots::RequiredCap::Share)
         .map_err(|e| ShareCreateError::AccessDenied(e.to_string()))?;
 
-    // Validate the path exists
-    let resolved = nasfiles_core::safe_path::resolve(&root_path, &request.path)
-        .map_err(|e| ShareCreateError::InvalidPath(e.to_string()))?;
-
-    let is_directory = resolved.is_dir();
+    let album = if request.album {
+        if request.share_type != ShareType::Typical {
+            return Err(ShareCreateError::InvalidPath(
+                "Albums only support read-only links".into(),
+            ));
+        }
+        Some(
+            crate::api::photos::check_album(pool, config, user, &request.root_key, &request.path)
+                .await
+                .map_err(|_| ShareCreateError::AccessDenied("Album unavailable".into()))?,
+        )
+    } else {
+        None
+    };
+    let is_directory = if album.is_some() {
+        true
+    } else {
+        nasfiles_core::safe_path::resolve(&root_path, &request.path)
+            .map_err(|e| ShareCreateError::InvalidPath(e.to_string()))?
+            .is_dir()
+    };
     // @tour comment The client's permission flags are decorative
     // `ShareDialog` computes and sends `allow_download`/`allow_upload`, and
     // `api.createShare` types them as required fields — but `CreateShareRequest` has no
@@ -98,7 +114,9 @@ pub async fn create_share(
     };
 
     // Determine root_kind
-    let root_kind = if request.root_key == "~" {
+    let root_kind = if let Some((kind, _)) = &album {
+        kind.as_str()
+    } else if request.root_key == "~" {
         "home"
     } else {
         "common"

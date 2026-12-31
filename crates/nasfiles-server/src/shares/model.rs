@@ -148,6 +148,8 @@ impl TargetKind {
 /// Request body for creating a share.
 #[derive(Debug, Deserialize)]
 pub struct CreateShareRequest {
+    #[serde(default)]
+    pub album: bool,
     pub root_key: String,
     pub path: String,
     pub target_kind: TargetKind,

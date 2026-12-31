@@ -135,11 +135,11 @@ extension DriveTests {
             XCTAssertEqual(model.photoRoot, "Photos")
             XCTAssertTrue(model.library.albums.isEmpty)
             model.autoBackup = true
-            _ = try await client.send(["api", "photos"], "PUT", json: ["root": ""])
+            _ = try await client.send(["api", "photos"], "PUT", json: ["root": "", "mode":"off"])
             await model.sync()
             XCTAssertFalse(model.autoBackup)
             XCTAssertTrue(model.photoRoot.isEmpty)
-            _ = try await client.send(["api", "photos"], "PUT", json: ["root": "Photos"])
+            _ = try await client.send(["api", "photos"], "PUT", json: ["root": "Photos", "mode":"shared"])
             let target = ["Photos", "draft #1.txt"]
             try await client.upload(remote, to: target)
             let item = try await client.entry(target)

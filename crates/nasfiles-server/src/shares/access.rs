@@ -166,6 +166,9 @@ pub async fn resolve_share_path(
     share: &Share,
     relative: &str,
 ) -> Result<PathBuf, ShareAccessError> {
+    if share.root_kind.starts_with("album:") {
+        return crate::api::photos::album_file(pool, config, share, relative).await;
+    }
     // Get the root path
     let root_path = if share.root_kind == "home" {
         let home_root = config

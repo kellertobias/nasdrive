@@ -162,6 +162,7 @@ async fn main() -> anyhow::Result<()> {
             "/photos",
             get(api::photos::settings).put(api::photos::select),
         )
+        .route("/photos/{root}/sources", post(api::photos::source))
         .route(
             "/photos/{root}/import",
             post(api::photos::import).layer(upload_body_limit),

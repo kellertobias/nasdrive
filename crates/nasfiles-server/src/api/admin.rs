@@ -57,7 +57,7 @@ pub async fn list_all_shares(
     let rows = sqlx::query_as::<_, ShareRow>(
         r#"
         SELECT s.id, s.owner_user_id, u.display_name AS owner_name,
-               s.root_key, s.relative_path,
+               s.root_kind, s.root_key, s.relative_path,
                CASE WHEN s.is_directory THEN 1 ELSE 0 END AS is_directory,
                s.target_kind, s.share_type, s.display_token,
                CASE WHEN s.password_hash IS NOT NULL THEN 1 ELSE 0 END AS has_password,
@@ -109,6 +109,7 @@ pub async fn list_all_shares(
                 "owner_user_id": s.owner_user_id,
                 "owner_name": s.owner_name,
                 "root_key": s.root_key,
+                "album": s.root_kind.starts_with("album:"),
                 "relative_path": s.relative_path,
                 "is_directory": s.is_directory != 0,
                 "target_kind": s.target_kind,
@@ -316,6 +317,15 @@ async fn list_share_directory(
         }));
     }
 
+    if share.root_kind.starts_with("album:") {
+        let live = crate::shares::access::resolve_share_by_id(&state.pool, &share.id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let entries = crate::api::photos::album_listing(state, &live)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({"path":share.relative_path,"entries":entries}));
+    }
     let root_path = if share.root_key == "~" {
         let home_root = state
             .config
@@ -508,6 +518,7 @@ pub struct BlockIpRequest {
 
 #[derive(sqlx::FromRow, serde::Serialize)]
 struct ShareRow {
+    root_kind: String,
     id: String,
     owner_user_id: String,
     owner_name: String,
@@ -579,6 +590,7 @@ impl ShareDetailRow {
             "owner_user_id": &self.owner_user_id,
             "owner_name": &self.owner_name,
             "root_kind": &self.root_kind,
+            "album": self.root_kind.starts_with("album:"),
             "root_key": &self.root_key,
             "relative_path": &self.relative_path,
             "is_directory": self.is_directory(),

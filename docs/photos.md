@@ -2,9 +2,9 @@
 
 ## Start a library
 
-1. On the web, open **Pictures** below **Personal** or go to `/photos`. On iPhone or iPad, open **Pictures** or go to **Settings → Photos share**.
-2. Choose a share where you have read and write access. This choice follows your account. Changing it switches libraries and leaves the previous one intact.
-3. Create an album with **+** and open it. Drop pictures onto the gallery or choose **Import**. Importing while an album is open adds the pictures to that album. Use **From share** on the web or **Import from share** on iOS to bring in files already on your NAS. Choose a folder and confirm the item count. The import reads that folder only and leaves source files in place. There is no background share scan.
+1. Open **Settings → Pictures** to set the upload device name. Administrators can select a server-wide mode here.
+2. Choose a shared library, personal libraries or off. Upgraded installations keep previous per-account choices until an administrator selects a mode. Open **Pictures** below **Personal** on the web or in the app.
+3. Create an album with **+** and open it. Drop pictures onto the gallery or choose **Import**. Importing while an album is open adds the pictures to that album. Use **From share** on the web or **Import from share** on iOS to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. There is no background share scan.
 4. Select pictures to add them to another album, set favorites or edit comma-separated tags. Select a single member to set an album cover. Search by date, original filename or tag. Removing a member or deleting an album preserves originals and other albums.
 5. On each Apple device, optionally enable **Back up photos** in Settings. Choose whether to include videos and Live Photo motion. Allow access only to items you want to upload. Existing accessible items are included. Reopen the app to resume a large backup if iOS limits background time.
 
@@ -32,13 +32,19 @@ For a native server build, put ExifTool and Python 3.11+ on the service PATH. In
 
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 through 015. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 016. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.
-- The database stores each account's share choice and its library by share, including names, dates, favorites and tags. Anyone with access to the share may see the original files, including embedded GPS and camera metadata. Account-specific album organization does not change file permissions.
+- In shared mode the first administrator to select a share makes their existing catalogue on that share visible to all readers. Writers can change albums, names, favorites and tags. Personal mode uses a separate catalogue and stores originals under each home’s `Pictures/` directory. Switching modes leaves files in place. Anyone with access to the share may see the original files, including embedded GPS and camera metadata.
 - Album directories under `DATA_DIR/photo-albums/<owner hash>/<root hash>/` contain symbolic links to the originals. The optional `.cover` link identifies the album cover. Preserve links as links and keep absolute mount paths stable when backing up and restoring these directories, the database and the shares together.
 - Thumbnail generation uses the server cache. JPEG, PNG, GIF, WebP, BMP and TIFF use the image pipeline. HEIC, HEIF, AVIF, MP4, MOV and RAW previews depend on the installed decoders and codecs. The Docker image includes FFmpeg and libheif tools. With `NO_SERVER_SIDE_EXECUTION` enabled, server thumbnails are disabled. Original imports can succeed even when a preview is unavailable.
+
+## Folders and sharing
+
+On the web, choose **Add to Pictures** on a folder to save a shortcut for your account. Open it from Pictures to browse current media without copying anything. Remove shortcuts in Settings. Import selected files to include them in the timeline and albums. Importing from another share requires permission to read and share the source and write to the destination. Everyone who can read the destination can see the imported copies.
+
+With sharing permission, use **Share** on a picture or album. Picture links expose the original, including embedded metadata. Album links are read-only and follow current membership. Removing a member excludes it from subsequent album downloads. Deleting the album revokes its links. Manage links in **Shares**. Switching library modes does not revoke file links.
 
 ## Recovery
 

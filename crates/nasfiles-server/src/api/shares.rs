@@ -91,6 +91,7 @@ pub async fn list_shares(
                     serde_json::json!({
                         "id": r.get::<String, _>("id"),
                         "root_key": r.get::<String, _>("root_key"),
+                        "album":r.get::<String,_>("root_kind").starts_with("album:"),
                         "relative_path": r.get::<String, _>("relative_path"),
                         "is_directory": r.get::<i64, _>("is_directory") != 0,
                         "target_kind": r.get::<String, _>("target_kind"),
@@ -141,7 +142,7 @@ pub(crate) async fn update_share_for(
         Some(crate::shares::model::ShareType::Gallery)
     );
     let current = sqlx::query(
-        "SELECT CASE WHEN is_directory THEN 1 ELSE 0 END AS is_directory, target_kind FROM shares WHERE id = $1",
+        "SELECT CASE WHEN is_directory THEN 1 ELSE 0 END AS is_directory, target_kind, root_kind FROM shares WHERE id = $1",
     )
         .bind(share_id)
         .fetch_optional(&state.pool)
@@ -191,7 +192,7 @@ pub(crate) async fn update_share_for(
     }
     if let Some(ref kind) = body.share_type
         && *kind != crate::shares::model::ShareType::Typical
-        && !is_directory
+        && (!is_directory || current.get::<String, _>("root_kind").starts_with("album:"))
     {
         return (
             axum::http::StatusCode::BAD_REQUEST,

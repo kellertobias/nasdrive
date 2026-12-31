@@ -1,3 +1,4 @@
+import {usePictureSettings,pictureImport,isMedia} from "../lib/pictureSettings";
 import {
   createFileRoute,
   useNavigate,
@@ -271,6 +272,7 @@ function FileBrowser() {
 
   const transferJobs = useTransferJobs(Boolean(user));
 
+  const {data:pictures}=usePictureSettings();
   const currentRoot = user?.roots.find((r) => r.key === root);
   const caps = currentRoot?.caps || { read: true, write: false, share: false };
   const serverCapabilities = user?.capabilities ?? {
@@ -818,6 +820,9 @@ function FileBrowser() {
       });
     }
 
+    if(pictures?.root && (root===pictures.root||caps.share) && user?.roots.some(r=>r.key===pictures.root&&r.caps.write) && (entry.is_dir || isMedia(entry.name))){
+      items.push({label:"Add to Pictures",iconName:"pictures",onClick:()=>{window.location.assign(pictureImport(root,entryPath,entry.is_dir))}})
+    }
     if (
       !entry.is_dir &&
       caps.write &&

@@ -25,6 +25,13 @@ async function run() {
         ? route.continue()
         : route.abort(),
     );
+    await page.goto(url + "/profile");
+    await page.getByLabel("Upload device").fill("Test browser");
+    await page.getByLabel("Library mode").selectOption("shared");
+    await page.getByLabel("Pictures share").selectOption("Photos");
+    await page.getByRole("button",{name:"Apply to server"}).click();
+    await page.getByRole("button",{name:"Apply to server"}).waitFor({state:"detached"});
+    if(process.env.DRIVE_SCREENSHOT)await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".settings.png"});
     await page.goto(url + "/photos");
     const button = (name) => page.getByRole("button", { name, exact: true });
     const modal = page.getByRole("dialog");
@@ -38,6 +45,12 @@ async function run() {
             n.innerText.indexOf("Personal") < n.innerText.indexOf("Pictures"),
         ),
     );
+    await button("From share").click();
+    await modal.getByRole("button",{name:"2024",exact:true}).click();
+    await modal.getByRole("button",{name:"Show folder in Pictures without copying"}).click();
+    await modal.getByText("Saved folders").waitFor();
+    await button("Cancel").click();
+    await page.getByText("Source folders (1)").waitFor();
     await button("New album").click();
     await modal.getByRole("textbox").fill("Weekend");
     await button("Save").click();
@@ -51,6 +64,12 @@ async function run() {
     await page.waitForFunction(
       () => document.querySelector(".photos-tile img")?.naturalWidth > 0,
     );
+    await button("Share album").click();
+    const [post]=await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/api/shares")),button("Create Link").click()]);
+    assert.ok(post.ok());
+    assert.equal(post.request().postDataJSON().album,true);
+    await button("Close").click();
+    assert.equal(await page.getByLabel("Upload device").count(),0);
     await tile.dblclick();
     await page.waitForFunction(
       () => document.querySelector(".picture-canvas img")?.naturalWidth > 0,
@@ -59,6 +78,11 @@ async function run() {
       await page.screenshot({
         path: process.env.DRIVE_SCREENSHOT + ".viewer.png",
       });
+    await button("Share").click();
+    const [postFile]=await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/api/shares")),button("Create Link").click()]);
+    assert.ok(postFile.ok());
+    assert.equal(postFile.request().postDataJSON().album,false);
+    await button("Close").last().click();
     await button("Zoom in").click();
     await button("125%").click();
     await button("Rotate").click();

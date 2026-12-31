@@ -37,7 +37,7 @@ We are not trying to replace Nextcloud, Dropbox, or a full document collaboratio
 
 ## Pictures
 
-Open **Pictures** below **Personal** in the sidebar or visit `/photos`. Choose a writable share, then drop in pictures or select **From share** to import existing files. The [photo library](docs/photos.md) syncs albums, people, favorites, tags and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
+Open **Pictures** below **Personal** in the sidebar or visit `/photos`. In **Settings → Pictures**, administrators can choose a shared library or a separate Pictures folder for each user. Set your upload device name there too. Use **Add to Pictures** on a folder to browse it from Pictures. Share individual originals or live albums with a link. The [photo library](docs/photos.md) syncs albums, people, favorites, tags and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
 
 ## iPhone and iPad
 

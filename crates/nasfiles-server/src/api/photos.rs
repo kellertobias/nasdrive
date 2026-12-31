@@ -34,6 +34,7 @@ fn internal<E: std::fmt::Display>(error: E) -> Status {
 }
 
 fn filename(path: &str) -> Result<&str, Status> {
+    let path = path.strip_prefix("Pictures/").unwrap_or(path);
     let Some((date, file)) = path.rsplit_once('/') else {
         return Err(Status::BAD_REQUEST);
     };
@@ -138,45 +139,10 @@ async fn guard(user: &str, root: &str) -> tokio::sync::MutexGuard<'static, ()> {
         .await
 }
 
-#[derive(Deserialize)]
-pub struct Selection {
-    root: String,
-}
-pub async fn settings(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-) -> Result<Json<Value>, Status> {
-    let choice =
-        sqlx::query_scalar::<_, String>("SELECT root_key FROM photo_settings WHERE owner_id=$1")
-            .bind(&user.user_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(internal)?;
-    let root = choice.filter(|key| {
-        crate::fs::roots::visible_roots(&state.config, &user)
-            .iter()
-            .any(|r| &r.key == key && r.caps.read)
-    });
-    Ok(Json(json!({"root":root})))
-}
-pub async fn select(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Json(choice): Json<Selection>,
-) -> Result<Status, Status> {
-    if choice.root.is_empty() {
-        sqlx::query("DELETE FROM photo_settings WHERE owner_id=$1")
-            .bind(&user.user_id)
-            .execute(&state.pool)
-            .await
-            .map_err(internal)?;
-    } else {
-        writable(&state, &user, &choice.root)?;
-        sqlx::query("INSERT INTO photo_settings(owner_id,root_key) VALUES($1,$2) ON CONFLICT(owner_id) DO UPDATE SET root_key=excluded.root_key")
-            .bind(&user.user_id).bind(&choice.root).execute(&state.pool).await.map_err(internal)?;
-    }
-    Ok(Status::NO_CONTENT)
-}
+mod policy;
+pub use policy::{select, settings, source};
+mod sharing;
+pub use sharing::{album_file, album_files, album_listing, check_album};
 
 fn writable(state: &AppState, user: &AuthUser, root: &str) -> Result<PathBuf, Status> {
     if !user.can_read(root) {
@@ -292,14 +258,14 @@ pub async fn list(
     CurrentUser(user): CurrentUser,
     Path(root): Path<String>,
 ) -> Result<Json<Value>, Status> {
+    let owner = &policy::catalogue(&state.pool, &user.user_id, &root).await?;
     let base = resolve_root(&state.config, &user, &root, RequiredCap::Read)
         .map_err(|_| Status::FORBIDDEN)?;
-    let _guard = guard(&user.user_id, &root).await;
-    let owner = &user.user_id;
+    let _guard = guard(owner, &root).await;
     let rows=sqlx::query_as::<_,(String,String,String,String,i64,String,String,i64,i64,String)>(
         "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum
          FROM photo_library WHERE owner_id=$1 AND root_key=$2
-         ORDER BY substr(path,1,10) DESC,captured DESC,path DESC",
+         ORDER BY path DESC,captured DESC,path DESC",
     ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?;
     let mut faces = std::collections::HashMap::<String, Vec<Value>>::new();
     for (path,id,name,bounds) in sqlx::query_as::<_,(String,String,String,String)>(
@@ -327,7 +293,7 @@ pub async fn list(
     }
     deleted.sort_by_key(|item| std::cmp::Reverse(item["deletedAt"].as_i64()));
     let mut groups = Vec::new();
-    match album_root(&state, &user.user_id, &root, false).await {
+    match album_root(&state, owner, &root, false).await {
         Ok(parent) => {
             let base = fs::canonicalize(base).await.map_err(internal)?;
             let mut dirs = fs::read_dir(parent).await.map_err(internal)?;
@@ -447,10 +413,11 @@ pub async fn change(
     Path(root): Path<String>,
     Json(change): Json<Change>,
 ) -> Result<Status, Status> {
+    let scope = policy::catalogue(&state.pool, &user.user_id, &root).await?;
     let base = fs::canonicalize(writable(&state, &user, &root)?)
         .await
         .map_err(internal)?;
-    let user = &user.user_id;
+    let user = &scope;
     let _guard = guard(user, &root).await;
     let dir = album_root(&state, user, &root, true).await?;
     match change {
@@ -506,6 +473,9 @@ pub async fn change(
             }
         }
         Change::Register { path } => {
+            if path.starts_with("Pictures/") != user.starts_with("personal:") {
+                return Err(Status::BAD_REQUEST);
+            }
             let file = original(&base, &path).await?;
             let hash = ingest::hash_file(&file, state.config.max_upload_file_size).await?;
             if !filename(&path)?.starts_with(&hash) {
@@ -563,11 +533,18 @@ pub async fn change(
             if fs::symlink_metadata(&dest).await.is_ok() {
                 return Err(Status::CONFLICT);
             }
-            fs::rename(from, dest).await.map_err(internal)?;
+            fs::rename(&from, &dest).await.map_err(internal)?;
+            if let Err(e)=sqlx::query("UPDATE shares SET relative_path=$1 WHERE root_kind=$2 AND root_key=$3 AND relative_path=$4 AND revoked_at IS NULL")
+                .bind(new_name).bind(sharing::kind(user)).bind(&root).bind(name).execute(&state.pool).await{
+                fs::rename(dest,from).await.map_err(internal)?;
+                return Err(internal(e));
+            }
         }
         Change::DeleteAlbum { name } => {
             let target = album(&dir, &name)?;
             let items = album_entries(&target, &base).await?;
+            sqlx::query("UPDATE shares SET revoked_at=$1 WHERE root_kind=$2 AND root_key=$3 AND relative_path=$4 AND revoked_at IS NULL")
+                .bind(crate::state::now_ms()).bind(sharing::kind(user)).bind(&root).bind(name).execute(&state.pool).await.map_err(internal)?;
             for (file, _) in items {
                 fs::remove_file(file).await.map_err(internal)?
             }

@@ -1,3 +1,4 @@
+import {PictureSettings} from "../components/PictureSettings";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -207,7 +208,7 @@ function ProfilePage() {
             <h1
               style={{ fontSize: "var(--text-xl)", fontWeight: 600, margin: 0 }}
             >
-              Profile
+              Settings
             </h1>
             <button
               type="button"
@@ -221,6 +222,7 @@ function ProfilePage() {
             </button>
           </div>
 
+          {user && <PictureSettings user={user}/>}
           {user?.auth.mode === "local" && (
             <section style={{ marginBottom: "var(--space-6)" }}>
               <h2 style={sectionTitleStyle}>Account security</h2>

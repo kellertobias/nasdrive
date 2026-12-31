@@ -42,11 +42,16 @@ export function dayGroups(
   const days = new Map<string, Photo[]>();
   for (const p of photos) {
     if ((paths && !paths.has(p.path)) || (favorites && !p.favorite)) continue;
-    const text = [p.name, p.tags, p.captured, p.path.slice(0, 10)]
+    const text = [
+      p.name,
+      p.tags,
+      p.captured,
+      p.path.replace(/^Pictures\//, "").slice(0, 10),
+    ]
       .join(" ")
       .toLocaleLowerCase();
     if (!words.every((word) => text.includes(word))) continue;
-    const date = p.path.slice(0, 10);
+    const date = p.path.replace(/^Pictures\//, "").slice(0, 10);
     if (!days.has(date)) days.set(date, []);
     days.get(date)!.push(p);
   }
