@@ -1,3 +1,14 @@
+## [1.5.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.7...v1.5.0) (2026-12-31)
+
+### Features
+
+* add iPhone and iPad clients, device sign-in and a shared photo library ([8a57e70](https://git.tokenet.de/opensource/nasfiles/commit/8a57e707c5ff2acff2e171e0542d35fecd6d79f6))
+* add Pictures timeline, local face grouping, maps and mixed media albums ([9052e9f](https://git.tokenet.de/opensource/nasfiles/commit/9052e9fb724b03ffedbdf0fcebd1fffa3b6e15b0))
+
+### Bug Fixes
+
+* patch audited Rust dependencies and simplify auth update results ([84b424c](https://git.tokenet.de/opensource/nasfiles/commit/84b424c74a96393f32ead38b9ee52d7dc3e1612e))
+
 ## [1.4.7](https://git.tokenet.de/opensource/nasfiles/compare/v1.4.6...v1.4.7) (2026-12-01)
 
 ### Bug Fixes
