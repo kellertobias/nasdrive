@@ -1400,10 +1400,7 @@ async fn verify_user_totp(state: &AppState, user_id: &str, code: &str) -> Result
     .await
     .map_err(internal_error)?
     .rows_affected();
-    if affected == 0 {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(affected != 0)
 }
 
 async fn create_trusted_device(
@@ -1519,10 +1516,7 @@ async fn verify_trusted_device(
     .await
     .map_err(internal_error)?
     .rows_affected();
-    if affected == 0 {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(affected != 0)
 }
 
 fn trusted_device_hash(
