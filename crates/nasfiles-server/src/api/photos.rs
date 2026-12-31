@@ -1,0 +1,542 @@
+//! Originals remain normal share files. Album directories are private so generic
+//! share operations can never dereference a link when deleting an album member.
+use crate::{
+    auth::middleware::CurrentUser,
+    fs::roots::{RequiredCap, resolve_root},
+    state::AppState,
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode as Status,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Path as FsPath, PathBuf};
+use tokio::fs;
+
+fn digest(value: &str) -> String {
+    hex::encode(Sha256::digest(value.as_bytes()))
+}
+fn albums(state: &AppState, user: &str, root: &str) -> PathBuf {
+    state
+        .config
+        .data_dir
+        .join("photo-albums")
+        .join(digest(user))
+        .join(digest(root))
+}
+fn internal<E: std::fmt::Display>(error: E) -> Status {
+    tracing::error!("Photo library: {error}");
+    Status::INTERNAL_SERVER_ERROR
+}
+
+fn filename(path: &str) -> Result<&str, Status> {
+    let Some((date, file)) = path.rsplit_once('/') else {
+        return Err(Status::BAD_REQUEST);
+    };
+    let Some((hash, ext)) = file.split_once('.') else {
+        return Err(Status::BAD_REQUEST);
+    };
+    if date.len() != 10
+        || time::Date::parse(
+            date,
+            time::macros::format_description!("[year]/[month]/[day]"),
+        )
+        .is_err()
+        || hash.len() != 64
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        || !matches!(
+            ext,
+            "jpg"
+                | "jpeg"
+                | "heic"
+                | "heif"
+                | "png"
+                | "webp"
+                | "gif"
+                | "tiff"
+                | "dng"
+                | "avif"
+                | "bmp"
+                | "mov"
+                | "mp4"
+                | "arw"
+        )
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    Ok(file)
+}
+
+fn album(base: &FsPath, name: &str) -> Result<PathBuf, Status> {
+    if name.trim() != name
+        || name.is_empty()
+        || name.len() > 120
+        || name.starts_with('.')
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    Ok(base.join(name))
+}
+
+#[cfg(unix)]
+async fn link(source: PathBuf, destination: PathBuf) -> Result<(), Status> {
+    match fs::symlink(&source, &destination).await {
+        Ok(()) => Ok(()),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::read_link(&destination).await.ok() == Some(source) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(internal(e)),
+    }
+}
+#[cfg(not(unix))]
+async fn link(_: PathBuf, _: PathBuf) -> Result<(), Status> {
+    Err(Status::NOT_IMPLEMENTED)
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn album_is_private_and_unlink_preserves_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for invalid in ["", "..", "a/b", "../a", "a\\b"] {
+        assert!(album(dir, invalid).is_err())
+    }
+    let path = format!("2024/02/29/{}.heic", "a".repeat(64));
+    assert!(filename(&path.replace("2024", "2023")).is_err());
+    assert!(filename("../other.jpg").is_err());
+    let original = dir.join("original");
+    fs::write(&original, b"original").await.unwrap();
+    let dest = dir.join(filename(&path).unwrap());
+    link(original.clone(), dest.clone()).await.unwrap();
+    assert_eq!(fs::read_link(&dest).await.unwrap(), original);
+    fs::remove_file(dest).await.unwrap();
+    assert_eq!(fs::read(original).await.unwrap(), b"original");
+}
+
+mod ingest;
+pub use ingest::import;
+use nasfiles_core::models::AuthUser;
+use std::io::ErrorKind;
+use tokio::sync::Mutex;
+
+// Bound memory independently of the number of users. Serialise publishing,
+// album changes and reads per library, never the incoming network transfer.
+async fn guard(user: &str, root: &str) -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
+    LOCKS[Sha256::digest(format!("{user}/{root}"))[0] as usize % 64]
+        .lock()
+        .await
+}
+
+#[derive(Deserialize)]
+pub struct Selection {
+    root: String,
+}
+pub async fn settings(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Json<Value>, Status> {
+    let choice =
+        sqlx::query_scalar::<_, String>("SELECT root_key FROM photo_settings WHERE owner_id=$1")
+            .bind(&user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(internal)?;
+    let root = choice.filter(|key| {
+        crate::fs::roots::visible_roots(&state.config, &user)
+            .iter()
+            .any(|r| &r.key == key && r.caps.read)
+    });
+    Ok(Json(json!({"root":root})))
+}
+pub async fn select(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Json(choice): Json<Selection>,
+) -> Result<Status, Status> {
+    if choice.root.is_empty() {
+        sqlx::query("DELETE FROM photo_settings WHERE owner_id=$1")
+            .bind(&user.user_id)
+            .execute(&state.pool)
+            .await
+            .map_err(internal)?;
+    } else {
+        writable(&state, &user, &choice.root)?;
+        sqlx::query("INSERT INTO photo_settings(owner_id,root_key) VALUES($1,$2) ON CONFLICT(owner_id) DO UPDATE SET root_key=excluded.root_key")
+            .bind(&user.user_id).bind(&choice.root).execute(&state.pool).await.map_err(internal)?;
+    }
+    Ok(Status::NO_CONTENT)
+}
+
+fn writable(state: &AppState, user: &AuthUser, root: &str) -> Result<PathBuf, Status> {
+    if !user.can_read(root) {
+        return Err(Status::FORBIDDEN);
+    }
+    resolve_root(&state.config, user, root, RequiredCap::Write).map_err(|_| Status::FORBIDDEN)
+}
+
+async fn directory(path: &FsPath, create: bool) -> Result<(), Status> {
+    if create
+        && let Err(e) = fs::create_dir(path).await
+        && e.kind() != ErrorKind::AlreadyExists
+    {
+        return Err(internal(e));
+    }
+    match fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(Status::CONFLICT),
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(Status::NOT_FOUND),
+        Err(e) => Err(internal(e)),
+    }
+}
+async fn album_root(
+    state: &AppState,
+    user: &str,
+    root: &str,
+    create: bool,
+) -> Result<PathBuf, Status> {
+    let dir = albums(state, user, root);
+    for part in dir
+        .ancestors()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        directory(part, create).await?
+    }
+    Ok(dir)
+}
+async fn original(base: &FsPath, path: &str) -> Result<PathBuf, Status> {
+    filename(path)?;
+    let file = base.join(path);
+    let canonical = fs::canonicalize(&file).await.map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            Status::NOT_FOUND
+        } else {
+            internal(e)
+        }
+    })?;
+    if canonical != file || !fs::metadata(&file).await.map_err(internal)?.is_file() {
+        return Err(Status::CONFLICT);
+    }
+    Ok(file)
+}
+
+async fn album_entries(dir: &FsPath, base: &FsPath) -> Result<Vec<(PathBuf, String)>, Status> {
+    directory(dir, false).await?;
+    let mut entries = fs::read_dir(dir).await.map_err(internal)?;
+    let mut links = vec![];
+    while let Some(entry) = entries.next_entry().await.map_err(internal)? {
+        if !entry.file_type().await.map_err(internal)?.is_symlink() {
+            return Err(Status::CONFLICT);
+        }
+        let target = fs::read_link(entry.path()).await.map_err(internal)?;
+        // Compare lexically. Never follow the target while enumerating or removing.
+        if let Ok(path) = target.strip_prefix(base)
+            && let Some(s) = path.to_str()
+            && filename(s).is_ok()
+        {
+            links.push((entry.path(), s.to_string()));
+        } else {
+            return Err(Status::CONFLICT);
+        }
+    }
+    Ok(links)
+}
+
+async fn member(dir: &FsPath, source: &FsPath, path: &str, add: bool) -> Result<(), Status> {
+    directory(dir, false).await?;
+    let file = filename(path)?;
+    let mut slot = None;
+    // Keep legacy link names when available. Resolve same-name collisions by date.
+    for candidate in [dir.join(file), dir.join(path.replace('/', "-"))] {
+        match fs::read_link(&candidate).await {
+            Ok(existing) if existing == source => {
+                if !add {
+                    fs::remove_file(candidate).await.map_err(internal)?;
+                    let cover = dir.join(".cover");
+                    if fs::read_link(&cover).await.as_deref().ok() == Some(source) {
+                        fs::remove_file(cover).await.map_err(internal)?;
+                    }
+                }
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if slot.is_none() {
+                    slot = Some(candidate)
+                }
+            }
+            Err(_) => return Err(Status::CONFLICT),
+        }
+    }
+    if !add {
+        return Err(Status::NOT_FOUND);
+    }
+    link(source.to_owned(), slot.ok_or(Status::CONFLICT)?).await
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(root): Path<String>,
+) -> Result<Json<Value>, Status> {
+    let base = resolve_root(&state.config, &user, &root, RequiredCap::Read)
+        .map_err(|_| Status::FORBIDDEN)?;
+    let _guard = guard(&user.user_id, &root).await;
+    let rows = sqlx::query_as::<_, (String, String, String, String, i64)>(
+        "SELECT path, tags, original_name, captured, favorite FROM photo_library
+         WHERE owner_id=$1 AND root_key=$2
+         ORDER BY substr(path,1,10) DESC, captured DESC, path DESC",
+    )
+    .bind(&user.user_id)
+    .bind(&root)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+    let photos: Vec<_> = rows
+        .into_iter()
+        .map(|(path, tags, name, captured, favorite)| {
+            json!({
+                "path":path, "tags":tags, "name":name,
+                "captured":captured, "favorite":favorite != 0
+            })
+        })
+        .collect();
+    let mut groups = Vec::new();
+    match album_root(&state, &user.user_id, &root, false).await {
+        Ok(parent) => {
+            let base = fs::canonicalize(base).await.map_err(internal)?;
+            let mut dirs = fs::read_dir(parent).await.map_err(internal)?;
+            while let Some(entry) = dirs.next_entry().await.map_err(internal)? {
+                if !entry.file_type().await.map_err(internal)?.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let mut paths = Vec::new();
+                let mut cover = None;
+                for (link, path) in album_entries(&entry.path(), &base).await? {
+                    if link.ends_with(".cover") {
+                        cover = Some(path)
+                    } else {
+                        paths.push(path)
+                    }
+                }
+                paths.sort_unstable_by(|a, b| b.cmp(a));
+                let members: Vec<_> = paths
+                    .iter()
+                    .map(|s| s.rsplit('/').next().unwrap())
+                    .collect();
+                groups.push(json!({"name":name,"members":members,"paths":paths,"cover":cover.filter(|p|paths.contains(p))}));
+            }
+            groups.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        }
+        Err(Status::NOT_FOUND) => {}
+        Err(status) => return Err(status),
+    }
+    Ok(Json(json!({"photos":photos,"albums":groups})))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Change {
+    Register { path: String },
+    Tags { path: String, tags: String },
+    Favorite { path: String, value: bool },
+    Album { name: String },
+    Rename { name: String, new_name: String },
+    DeleteAlbum { name: String },
+    Add { name: String, path: String },
+    Remove { name: String, path: String },
+    Cover { name: String, path: String },
+    Forget { path: String },
+    Repair,
+}
+
+async fn registered(state: &AppState, user: &str, root: &str, path: &str) -> Result<(), Status> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3",
+    )
+    .bind(user)
+    .bind(root)
+    .bind(path)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?
+    .ok_or(Status::NOT_FOUND)?;
+    Ok(())
+}
+
+async fn forget(
+    state: &AppState,
+    user: &str,
+    root: &str,
+    base: &FsPath,
+    dir: &FsPath,
+    path: &str,
+) -> Result<(), Status> {
+    filename(path)?;
+    let mut dirs = fs::read_dir(dir).await.map_err(internal)?;
+    while let Some(album) = dirs.next_entry().await.map_err(internal)? {
+        if !album.file_type().await.map_err(internal)?.is_dir() {
+            continue;
+        }
+        if let Err(e) = member(&album.path(), &base.join(path), path, false).await
+            && e != Status::NOT_FOUND
+        {
+            return Err(e);
+        }
+    }
+    sqlx::query("DELETE FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3")
+        .bind(user)
+        .bind(root)
+        .bind(path)
+        .execute(&state.pool)
+        .await
+        .map_err(internal)?;
+    Ok(())
+}
+
+pub async fn change(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(root): Path<String>,
+    Json(change): Json<Change>,
+) -> Result<Status, Status> {
+    let base = fs::canonicalize(writable(&state, &user, &root)?)
+        .await
+        .map_err(internal)?;
+    let user = &user.user_id;
+    let _guard = guard(user, &root).await;
+    let dir = album_root(&state, user, &root, true).await?;
+    match change {
+        Change::Register { path } => {
+            let file = original(&base, &path).await?;
+            let hash = ingest::hash_file(&file, state.config.max_upload_file_size).await?;
+            if !filename(&path)?.starts_with(&hash) {
+                return Err(Status::CONFLICT);
+            }
+            sqlx::query("INSERT INTO photo_library(owner_id,root_key,path,checksum) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+                .bind(user).bind(&root).bind(path).bind(hash).execute(&state.pool).await.map_err(internal)?;
+        }
+        Change::Tags { path, tags } => {
+            if tags.len() > 1024 || tags.chars().any(char::is_control) {
+                return Err(Status::BAD_REQUEST);
+            }
+            let tags = tags
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if sqlx::query(
+                "UPDATE photo_library SET tags=$1 WHERE owner_id=$2 AND root_key=$3 AND path=$4",
+            )
+            .bind(tags)
+            .bind(user)
+            .bind(&root)
+            .bind(path)
+            .execute(&state.pool)
+            .await
+            .map_err(internal)?
+            .rows_affected()
+                == 0
+            {
+                return Err(Status::NOT_FOUND);
+            }
+        }
+        Change::Favorite { path, value } => {
+            let result = sqlx::query(
+                "UPDATE photo_library SET favorite=$1 WHERE owner_id=$2 AND root_key=$3 AND path=$4",
+            )
+                .bind(i64::from(value)).bind(user).bind(&root).bind(path).execute(&state.pool).await.map_err(internal)?;
+            if result.rows_affected() == 0 {
+                return Err(Status::NOT_FOUND);
+            }
+        }
+        Change::Album { name } => fs::create_dir(album(&dir, &name)?).await.map_err(|e| {
+            if e.kind() == ErrorKind::AlreadyExists {
+                Status::CONFLICT
+            } else {
+                internal(e)
+            }
+        })?,
+        Change::Rename { name, new_name } => {
+            let from = album(&dir, &name)?;
+            directory(&from, false).await?;
+            let dest = album(&dir, &new_name)?;
+            if fs::symlink_metadata(&dest).await.is_ok() {
+                return Err(Status::CONFLICT);
+            }
+            fs::rename(from, dest).await.map_err(internal)?;
+        }
+        Change::DeleteAlbum { name } => {
+            let target = album(&dir, &name)?;
+            let items = album_entries(&target, &base).await?;
+            for (file, _) in items {
+                fs::remove_file(file).await.map_err(internal)?
+            }
+            fs::remove_dir(target).await.map_err(internal)?;
+        }
+        Change::Add { name, path } => {
+            registered(&state, user, &root, &path).await?;
+            member(
+                &album(&dir, &name)?,
+                &original(&base, &path).await?,
+                &path,
+                true,
+            )
+            .await?;
+        }
+        Change::Remove { name, path } => {
+            member(&album(&dir, &name)?, &base.join(&path), &path, false).await?
+        }
+        Change::Cover { name, path } => {
+            let target = album(&dir, &name)?;
+            registered(&state, user, &root, &path).await?;
+            let source = original(&base, &path).await?;
+            if !album_entries(&target, &base)
+                .await?
+                .iter()
+                .any(|(l, p)| !l.ends_with(".cover") && p == &path)
+            {
+                return Err(Status::CONFLICT);
+            }
+            let staged = dir.join(format!(".cover-{}", uuid::Uuid::new_v4()));
+            link(source, staged.clone()).await?;
+            fs::rename(staged, target.join(".cover"))
+                .await
+                .map_err(internal)?;
+        }
+        Change::Forget { path } => forget(&state, user, &root, &base, &dir, &path).await?,
+        Change::Repair => {
+            let paths = sqlx::query_scalar::<_, String>(
+                "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2",
+            )
+            .bind(user)
+            .bind(&root)
+            .fetch_all(&state.pool)
+            .await
+            .map_err(internal)?;
+            for path in paths {
+                if matches!(original(&base, &path).await, Err(Status::NOT_FOUND)) {
+                    forget(&state, user, &root, &base, &dir, &path).await?;
+                }
+            }
+        }
+    }
+    Ok(Status::NO_CONTENT)
+}

@@ -3,6 +3,7 @@ use std::path::Path;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ThumbnailKind {
     Image,
+    Heif,
     Svg,
     Video,
     Audio,
@@ -15,6 +16,7 @@ pub enum ThumbnailKind {
 impl ThumbnailKind {
     pub fn as_key(self) -> &'static str {
         match self {
+            ThumbnailKind::Heif => "heif",
             ThumbnailKind::Image => "image",
             ThumbnailKind::Svg => "svg",
             ThumbnailKind::Video => "video",
@@ -45,7 +47,8 @@ impl ThumbnailKind {
     pub fn from_extension(ext: &str) -> Option<Self> {
         match ext {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tiff" | "tif" => Some(Self::Image),
-            "arw" => Some(Self::Raw),
+            "heic" | "heif" | "avif" => Some(Self::Heif),
+            "arw" | "dng" => Some(Self::Raw),
             "svg" => Some(Self::Svg),
             "mp4" | "mkv" | "avi" | "mov" | "webm" | "m4v" | "wmv" | "flv" => Some(Self::Video),
             "mp3" | "ogg" | "flac" | "aac" | "wav" | "m4a" | "wma" | "m4b" => Some(Self::Audio),

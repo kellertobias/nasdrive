@@ -1,8 +1,10 @@
 pub mod admin;
+pub mod device;
 pub mod files;
 pub mod gallery;
 pub mod me;
 pub mod og;
+pub mod photos;
 pub mod profile_tokens;
 pub mod public;
 pub mod s3;

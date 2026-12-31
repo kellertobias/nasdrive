@@ -1,0 +1,205 @@
+"""Smoke test the native client protocol on a disposable loopback-only server."""
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sys
+import subprocess
+import tempfile
+import time
+
+
+def smoke(directory):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    password = secrets.token_hex(24)
+    photos = directory / "Photos"
+    photos.mkdir()
+    bind = f"127.0.0.1:{port}"
+    env = dict(PATH=os.environ["PATH"], AUTH_MODE="local", BIND_ADDR=bind,
+               BASE_URL=f"http://{bind}", NASFILES_ALLOW_INSECURE_LOCAL_HTTP="1",
+               SESSION_SECRET=secrets.token_hex(64), DATA_DIR=str(directory),
+               SETUP_ADMIN_USER="testuser", SETUP_ADMIN_PASSWORD=password,
+               COMMON_FOLDERS=json.dumps({"Photos": str(photos)}),
+               DISABLE_PASSKEYS="1", SFTP_ENABLED="false", NO_SERVER_SIDE_EXECUTION="0")
+
+    def request(method, path, body=None, cookie="", expected=200):
+        headers = {"X-NasFiles-Request": "1"}
+        if cookie:
+            headers["Cookie"] = cookie
+        if isinstance(body, dict):
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(body)
+        client = http.client.HTTPConnection(bind, timeout=5)
+        client.request(method, path, body, headers)
+        res = client.getresponse()
+        data = res.read()
+        client.close()
+        assert res.status == expected, (method, path, res.status, data[:150])
+        return data, res.getheader("Set-Cookie", "").split(";")[0]
+
+    def start():
+        process = subprocess.Popen(["target/debug/nasfiles"], env=env)
+        for _ in range(150):
+            if process.poll() is not None:
+                raise RuntimeError("Server exited")
+            try:
+                request("GET", "/health")
+                return process
+            except ConnectionRefusedError:
+                time.sleep(0.1)
+        process.terminate()
+        raise TimeoutError()
+
+    server = start()
+    try:
+        _, browser = request("POST", "/auth/local/login", {"username": "testuser", "password": password})
+        proof = secrets.token_hex(32)
+        challenge = hashlib.sha256(proof.encode()).hexdigest()
+        grant, _ = request("POST", "/api/device/approve", {"challenge": challenge}, browser)
+        request("GET", "/api/me", cookie=browser, expected=401)
+        body = {"code": json.loads(grant)["code"], "verifier": proof}
+        _, device = request("POST", "/auth/device/exchange", body, expected=204)
+        request("POST", "/auth/device/exchange", body, expected=401)
+        assert device and browser != device
+        request("GET", "/api/me", cookie=device)
+        data = Path("ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png").read_bytes()
+        path = "2024/02/29/" + hashlib.sha256(data).hexdigest() + ".png"
+        file = photos / path
+        file.parent.mkdir(parents=True)
+        request("PUT", "/webdav/Photos/" + path, data, device, 201)
+        route = "/api/photos/Photos"
+        request("PUT", "/api/photos", {"root":"Photos"}, device, 204)
+        request("PUT", "/api/photos", {"root":"private"}, device, 403)
+        request("POST", route+"/import", b"arbitrary bytes", device, 415)
+        for brand in (b"heic", b"mp42"):
+            truncated = bytes.fromhex("0000001066747970") + brand + bytes(4)
+            request("POST", route+"/import", truncated, device, 422)
+            malformed = truncated + bytes.fromhex("ffffffff6d6f6f76")
+            request("POST", route+"/import", malformed, device, 422)
+        request("POST", route+"Missing/import", data, device, 403)
+        request("POST", route+"/import?source=../other", None, device, 404)
+        request("POST", route, dict(action="album", name="../bad"), device, 400)
+        request("POST", route, dict(action="album", name="Empty"), device, 204)
+        request("POST", route, dict(action="album", name="Empty"), device, 409)
+        request("POST", route, dict(action="add", name="Empty", path=path), device, 404)
+        for action in [dict(action="register", path=path), dict(action="tags", path=path, tags="travel"),
+                       dict(action="album", name="Trip"), dict(action="add", name="Trip", path=path)]:
+            request("POST", route, action, device, 204)
+        server.terminate()
+        server.wait()
+        server = start()
+        library = json.loads(request("GET", route, cookie=device)[0])
+        assert json.loads(request("GET", "/api/photos", cookie=device)[0])["root"] == "Photos"
+        assert library["photos"][0]["tags"] == "travel"
+        assert library["albums"][1]["paths"] == [path]
+        assert library["albums"][1]["members"] == [file.name]
+        assert library["albums"][0]["paths"] == []
+        def change(action, status=204, **fields):
+            request("POST", route, dict(action=action, **fields), device, status)
+        def catalogue():
+            return json.loads(request("GET", route, cookie=device)[0])
+        reader = json.loads(request("POST", "/api/admin/users", {
+            "username":"viewer",
+            "folder_permissions":{"Photos":{"read":True,"write":False,"share":False}}
+        },device)[0])
+        _, reader_cookie = request("POST","/auth/local/login",{"username":"viewer","password":reader["password"]})
+        assert json.loads(request("GET",route,cookie=reader_cookie)[0])=={"photos":[],"albums":[]}
+        assert json.loads(request("GET","/api/photos",cookie=reader_cookie)[0])["root"] is None
+        request("POST",route,dict(action="delete_album",name="Trip"),reader_cookie,403)
+        request("POST",route+"/import",data,reader_cookie,403)
+        request("PUT","/api/photos",{"root":"Photos"},reader_cookie,403)
+        change("rename", 409, name="Trip", new_name="Empty")
+        change("cover", 409, name="Empty", path=path)
+        change("cover", name="Trip", path=path)
+        change("favorite", path=path, value=True)
+        assert catalogue()["photos"][0]["favorite"]
+        change("rename", name="Trip", new_name="Journey")
+        assert catalogue()["albums"][1]["cover"] == path
+        change("rename", name="Journey", new_name="Trip")
+        other = path.replace("2024/02/29", "2024/03/01")
+        second = photos / other
+        second.parent.mkdir(parents=True)
+        second.write_bytes(data)
+        change("register", path=other)
+        change("add", name="Trip", path=other)
+        change("add", name="Trip", path=other)
+        assert set(catalogue()["albums"][1]["paths"]) == {path, other}
+        change("remove", name="Trip", path=other)
+        assert catalogue()["albums"][1]["paths"] == [path]
+        change("forget", path=other)
+        assert second.read_bytes() == data
+        change("register",path=other)
+        change("add",name="Empty",path=other)
+        second.rename(photos/"moved.png")
+        change("repair")
+        assert catalogue()["albums"][0]["paths"]==[]
+        assert [p["path"] for p in catalogue()["photos"]]==[path]
+        assert (photos/"moved.png").read_bytes()==data
+        (photos / "arrival.png").write_bytes(data)
+        result = json.loads(request("POST", route+"/import?source=arrival.png&album=Empty", None, device)[0])
+        assert result["path"] == path and result["duplicate"] and result["thumbnail_ready"], result
+        assert (photos / "arrival.png").read_bytes() == data
+        assert catalogue()["photos"][0]["tags"] == "travel"
+        change("delete_album", name="Empty")
+        assert file.read_bytes() == data
+        parent = next((directory/"photo-albums").glob("*/*"))
+        assert (parent/"Trip"/file.name).is_symlink()
+        (parent/"Unsafe").symlink_to(photos, target_is_directory=True)
+        change("add", 409, name="Unsafe", path=path)
+        change("delete_album", 409, name="Unsafe")
+        (parent/"Unsafe").unlink()
+        request("POST", route, dict(action="remove", name="Trip", path=path), device, 204)
+        assert file.read_bytes() == data
+        assert catalogue()["albums"][0]["cover"] is None
+        change("delete_album", name="Trip")
+        assert catalogue()["albums"] == []
+        if os.environ.get("DRIVE_MEDIA_TEST"):
+            picture = directory / "test.jpg"
+            heic = directory / "test.heic"
+            video = directory / "test.mp4"
+            subprocess.run(["magick", str(photos / "arrival.png"), "-resize", "240x240", str(picture)], check=True)
+            subprocess.run(["exiftool", "-DateTimeOriginal=2020:03:21 17:20:00", str(picture)], check=True)
+            if sys.platform=="darwin":
+                subprocess.run(["sips", "-s","format","heic",str(picture),"--out",str(heic)],check=True)
+            else:
+                subprocess.run(["heif-enc","-o",str(heic),str(picture)],check=True)
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=green:s=160x120:d=2","-c:v","libx264","-metadata","creation_time=2020-03-21T17:20:00Z",str(video)],check=True)
+            for original in (picture,heic,video):
+                payload = original.read_bytes()
+                imported = json.loads(request("POST", route+"/import?name="+original.name+"&date=2019-01-02", payload, device)[0])
+                key = imported["path"]
+                assert imported["thumbnail_ready"], imported
+                assert (photos / key).read_bytes() == payload
+                if original in (picture,video):
+                    assert key.startswith("2020/03/21/"), key
+                    assert next(p for p in catalogue()["photos"] if p["path"] == key)["captured"] == "2020-03-21T17:20:00"
+                thumb = request("GET", "/api/files/Photos/thumbnail?w=480&format=jpeg&path="+key, cookie=device)[0]
+                assert thumb.startswith(bytes.fromhex("ffd8"))
+                print("Photo import", original.name, key[:10], len(thumb), "thumbnail bytes")
+                change("forget",path=key)
+            assert len(catalogue()["photos"])==1
+        if os.environ.get("DRIVE_WEB_TEST"):
+            subprocess.run(["node", "scripts/test-photos.cjs"], check=True,
+                env={**os.environ,"DRIVE_URL":f"http://{bind}","DRIVE_COOKIE":device})
+        request("POST", "/auth/logout", cookie=device, expected=307)
+        request("GET", "/api/me", cookie=device, expected=401)
+        if simulator := os.environ.get("DRIVE_SIMULATOR"):
+            subprocess.run(["xcodebuild", "-project", "ios/NASDrive.xcodeproj", "-scheme", "NASDrive",
+                            "-derivedDataPath", "/tmp/NASDriveBuild", "-destination",
+                            f"platform=iOS Simulator,id={simulator}", "test"], check=True,
+                           env={**os.environ, "TEST_RUNNER_DRIVE_PORT": str(port),
+                                "TEST_RUNNER_DRIVE_PASSWORD": password})
+        print("Device handoff, restart, WebDAV, photos, albums, tags and logout passed")
+    finally:
+        server.terminate()
+        server.wait()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        smoke(Path(temp))

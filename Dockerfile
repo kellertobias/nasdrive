@@ -59,6 +59,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
         ca-certificates \
         ffmpeg \
         poppler-utils \
+        libheif-examples \
         libraw-bin \
         fonts-dejavu-core \
         p7zip-full \

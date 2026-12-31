@@ -6,6 +6,7 @@ import { Icon } from "../components/Icon";
 import { AppLogo } from "../components/AppLogo";
 import { prepareRequestOptions, serializeCredential } from "../lib/webauthn";
 import { storeTrustedTotp, trustedTotpProof } from "../lib/totp";
+import { pairingChallenge, forgetPairing } from "../lib/device";
 import { takePendingShareId } from "../lib/shareTarget";
 
 export const Route = createFileRoute("/")({
@@ -13,6 +14,13 @@ export const Route = createFileRoute("/")({
 });
 
 function IndexPage() {
+  const [device] = useState(() => {
+    const pending = pairingChallenge(location.hash, sessionStorage, Date.now());
+    if (location.hash.startsWith("#device="))
+      history.replaceState(history.state, "", "/");
+    return pending;
+  });
+  const [approving, setApproving] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
@@ -97,7 +105,7 @@ function IndexPage() {
   });
 
   useEffect(() => {
-    if (user && user.roots.length > 0) {
+    if (!device && user && user.roots.length > 0) {
       const pendingShareId = takePendingShareId();
       if (pendingShareId) {
         navigate({
@@ -117,7 +125,63 @@ function IndexPage() {
         replace: true,
       });
     }
-  }, [user, navigate]);
+  }, [user, navigate, device]);
+
+  if (user && device) {
+    return (
+      <main style={{ maxWidth: 420, margin: "15vh auto", padding: 24 }}>
+        <AppLogo size={60} wordmarkSize={24} />
+        <h2>Connect this device?</h2>
+        <p>
+          The app will have your full access as {user.display_name} on{" "}
+          {location.host}. This transfers this browser session to the app.
+        </p>
+        <p>
+          Only approve if the code shown in NASDrive matches{" "}
+          <strong>{device.slice(0, 8).toUpperCase()}</strong>.
+        </p>
+        <button
+          className="btn btn-primary"
+          disabled={approving}
+          onClick={async () => {
+            setApproving(true);
+            try {
+              const result = await fetch("/api/device/approve", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-NasFiles-Request": "1",
+                },
+                body: JSON.stringify({ challenge: device }),
+              });
+              if (!result.ok) throw new Error();
+              const { code } = await result.json();
+              forgetPairing();
+              location.replace(
+                "nasdrive-auth://paired?code=" + encodeURIComponent(code),
+              );
+            } catch {
+              setError("Could not connect. Close this window and try again.");
+              setApproving(false);
+            }
+          }}
+        >
+          Connect NASDrive
+        </button>{" "}
+        <button
+          className="btn"
+          disabled={approving}
+          onClick={() => {
+            forgetPairing();
+            location.replace("nasdrive-auth://cancel");
+          }}
+        >
+          Cancel
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </main>
+    );
+  }
 
   if (!user) {
     const mode = authConfig?.mode ?? "sso";

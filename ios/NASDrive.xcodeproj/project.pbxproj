@@ -1,0 +1,580 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		143532EA1F61FAD71D18B75B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0E302084B3F9F14BE22726C5 /* Assets.xcassets */; };
+		2C5C4DE0F919648741A1F0AD /* DriveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A62F65C51822858D7364F3E /* DriveTests.swift */; };
+		2F3218F32124119F67BD5B32 /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0861131385A05C4940E7B2A3 /* Drive.swift */; };
+		31397F17AD8E19CDC061588E /* DriveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98550E936B0044825227C1DA /* DriveApp.swift */; };
+		36DB5B670DE13FDB8CBEE322 /* DriveFiles.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6DB06447843C321AA4134A00 /* DriveFiles.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		386AEE606447109734964813 /* PhotoImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E605400B6F2A20F4E376AA /* PhotoImport.swift */; };
+		3BE7C33831AF931EDCE3DF92 /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82DE79F019A09796FE5C868B /* Photos.swift */; };
+		4058D79162F323C070A5719D /* Provider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD312F2CEDA6380CFAB7E1FB /* Provider.swift */; };
+		585DDA59ECEB7B4A30B9B6EB /* PhotoImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E605400B6F2A20F4E376AA /* PhotoImport.swift */; };
+		5EE14856808736001EA15F05 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
+		AD0477D535FB7DFD2F29533F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
+		B1818881DEC54BF96F996DDD /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0861131385A05C4940E7B2A3 /* Drive.swift */; };
+		F021F91AD161AADE75844032 /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ABD28803B7F9AD54EB21A23 /* Browser.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		789EF24DED738427FE09C271 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B6E8130141E6505FAC179CFD /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E9E15074BB78230087889941;
+			remoteInfo = NASDrive;
+		};
+		EF54953A5BD09E37280EB600 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B6E8130141E6505FAC179CFD /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0866CEBC06633188676B744;
+			remoteInfo = DriveFiles;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C366E80C985474338AECBE1D /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				36DB5B670DE13FDB8CBEE322 /* DriveFiles.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0861131385A05C4940E7B2A3 /* Drive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drive.swift; sourceTree = "<group>"; };
+		0E302084B3F9F14BE22726C5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3ABD28803B7F9AD54EB21A23 /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
+		50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6A62F65C51822858D7364F3E /* DriveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveTests.swift; sourceTree = "<group>"; };
+		6DB06447843C321AA4134A00 /* DriveFiles.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = DriveFiles.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		82DE79F019A09796FE5C868B /* Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Photos.swift; sourceTree = "<group>"; };
+		82E605400B6F2A20F4E376AA /* PhotoImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImport.swift; sourceTree = "<group>"; };
+		98550E936B0044825227C1DA /* DriveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveApp.swift; sourceTree = "<group>"; };
+		AC8619EB54937FB135B92708 /* DriveTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DriveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD312F2CEDA6380CFAB7E1FB /* Provider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Provider.swift; sourceTree = "<group>"; };
+		AD962302A4C6C0BA2C447416 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B8A46D1BE9474620AEB83CBE /* NASDrive.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NASDrive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C604E0BD155A734A424C2784 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		07CA95F7EC58383E9AFEAB09 = {
+			isa = PBXGroup;
+			children = (
+				DB5B13680BB4B7FE6C1CC7FF /* App */,
+				A38F81C9004E9354D9CE2DBC /* Provider */,
+				07E23735ABFD2D21CD895AE5 /* Shared */,
+				11AC7D3918EE979F8A3686EF /* Tests */,
+				2C8896DAEDDF4EA4184DF6E1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		07E23735ABFD2D21CD895AE5 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				0861131385A05C4940E7B2A3 /* Drive.swift */,
+				82E605400B6F2A20F4E376AA /* PhotoImport.swift */,
+				50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		11AC7D3918EE979F8A3686EF /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				6A62F65C51822858D7364F3E /* DriveTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		2C8896DAEDDF4EA4184DF6E1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6DB06447843C321AA4134A00 /* DriveFiles.appex */,
+				AC8619EB54937FB135B92708 /* DriveTests.xctest */,
+				B8A46D1BE9474620AEB83CBE /* NASDrive.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A38F81C9004E9354D9CE2DBC /* Provider */ = {
+			isa = PBXGroup;
+			children = (
+				AD962302A4C6C0BA2C447416 /* Info.plist */,
+				AD312F2CEDA6380CFAB7E1FB /* Provider.swift */,
+			);
+			path = Provider;
+			sourceTree = "<group>";
+		};
+		DB5B13680BB4B7FE6C1CC7FF /* App */ = {
+			isa = PBXGroup;
+			children = (
+				0E302084B3F9F14BE22726C5 /* Assets.xcassets */,
+				3ABD28803B7F9AD54EB21A23 /* Browser.swift */,
+				98550E936B0044825227C1DA /* DriveApp.swift */,
+				C604E0BD155A734A424C2784 /* Info.plist */,
+				82DE79F019A09796FE5C868B /* Photos.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		034242ADC66CEC8E11345DB2 /* DriveTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E052E41209CE2172E1E47DAE /* Build configuration list for PBXNativeTarget "DriveTests" */;
+			buildPhases = (
+				8FA241C7BE5B6F3D6D677618 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				070FC898A68889DCF69E6902 /* PBXTargetDependency */,
+			);
+			name = DriveTests;
+			packageProductDependencies = (
+			);
+			productName = DriveTests;
+			productReference = AC8619EB54937FB135B92708 /* DriveTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		C0866CEBC06633188676B744 /* DriveFiles */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D50582133198F8352F611407 /* Build configuration list for PBXNativeTarget "DriveFiles" */;
+			buildPhases = (
+				A79F055042F1FB2A6F422EC1 /* Sources */,
+				A8ADAE9538C001F94CFFDB26 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DriveFiles;
+			packageProductDependencies = (
+			);
+			productName = DriveFiles;
+			productReference = 6DB06447843C321AA4134A00 /* DriveFiles.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E9E15074BB78230087889941 /* NASDrive */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C01D02830965E9E3362F6AED /* Build configuration list for PBXNativeTarget "NASDrive" */;
+			buildPhases = (
+				90B3D0639D805BDEB62370DC /* Sources */,
+				99B78BAAAAC3D68B4676AE52 /* Resources */,
+				C366E80C985474338AECBE1D /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DEDEA58DA038B6940C0DC67A /* PBXTargetDependency */,
+			);
+			name = NASDrive;
+			packageProductDependencies = (
+			);
+			productName = NASDrive;
+			productReference = B8A46D1BE9474620AEB83CBE /* NASDrive.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B6E8130141E6505FAC179CFD /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					034242ADC66CEC8E11345DB2 = {
+						ProvisioningStyle = Automatic;
+					};
+					C0866CEBC06633188676B744 = {
+						ProvisioningStyle = Automatic;
+					};
+					E9E15074BB78230087889941 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = DA76ABF09694E26B7B7EBB3E /* Build configuration list for PBXProject "NASDrive" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 07CA95F7EC58383E9AFEAB09;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 2C8896DAEDDF4EA4184DF6E1 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C0866CEBC06633188676B744 /* DriveFiles */,
+				034242ADC66CEC8E11345DB2 /* DriveTests */,
+				E9E15074BB78230087889941 /* NASDrive */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		99B78BAAAAC3D68B4676AE52 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				143532EA1F61FAD71D18B75B /* Assets.xcassets in Resources */,
+				5EE14856808736001EA15F05 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A8ADAE9538C001F94CFFDB26 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AD0477D535FB7DFD2F29533F /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8FA241C7BE5B6F3D6D677618 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2C5C4DE0F919648741A1F0AD /* DriveTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		90B3D0639D805BDEB62370DC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F021F91AD161AADE75844032 /* Browser.swift in Sources */,
+				B1818881DEC54BF96F996DDD /* Drive.swift in Sources */,
+				31397F17AD8E19CDC061588E /* DriveApp.swift in Sources */,
+				585DDA59ECEB7B4A30B9B6EB /* PhotoImport.swift in Sources */,
+				3BE7C33831AF931EDCE3DF92 /* Photos.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A79F055042F1FB2A6F422EC1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2F3218F32124119F67BD5B32 /* Drive.swift in Sources */,
+				386AEE606447109734964813 /* PhotoImport.swift in Sources */,
+				4058D79162F323C070A5719D /* Provider.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		070FC898A68889DCF69E6902 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E9E15074BB78230087889941 /* NASDrive */;
+			targetProxy = 789EF24DED738427FE09C271 /* PBXContainerItemProxy */;
+		};
+		DEDEA58DA038B6940C0DC67A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0866CEBC06633188676B744 /* DriveFiles */;
+			targetProxy = EF54953A5BD09E37280EB600 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1DF5C9531540527D5072DF3D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = Drive.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DRIVE_GROUP = "group.$(DRIVE_ID)";
+				DRIVE_ID = de.tobisk.NASDrive;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		21C5FE0E076ACCCCAEC3F938 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID).Tests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NASDrive.app/NASDrive";
+			};
+			name = Release;
+		};
+		498A6E1BB3414D4BA68E277A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID)";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		7C6CFA66D70CE120AD71384A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = Drive.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DRIVE_GROUP = "group.$(DRIVE_ID)";
+				DRIVE_ID = de.tobisk.NASDrive;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		84A5F5B49B63A1C846C83409 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Provider/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID).Files";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8BE6E8C95F1E36414FA3BCC1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Provider/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID).Files";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E2BF44F48A636265D1921267 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID)";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F5589EA75DF2D166C269B762 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DRIVE_ID).Tests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NASDrive.app/NASDrive";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C01D02830965E9E3362F6AED /* Build configuration list for PBXNativeTarget "NASDrive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E2BF44F48A636265D1921267 /* Debug */,
+				498A6E1BB3414D4BA68E277A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D50582133198F8352F611407 /* Build configuration list for PBXNativeTarget "DriveFiles" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				84A5F5B49B63A1C846C83409 /* Debug */,
+				8BE6E8C95F1E36414FA3BCC1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DA76ABF09694E26B7B7EBB3E /* Build configuration list for PBXProject "NASDrive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C6CFA66D70CE120AD71384A /* Debug */,
+				1DF5C9531540527D5072DF3D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E052E41209CE2172E1E47DAE /* Build configuration list for PBXNativeTarget "DriveTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5589EA75DF2D166C269B762 /* Debug */,
+				21C5FE0E076ACCCCAEC3F938 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B6E8130141E6505FAC179CFD /* Project object */;
+}

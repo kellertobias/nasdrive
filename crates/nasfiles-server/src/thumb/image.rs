@@ -28,9 +28,16 @@ pub async fn generate(
         limits.max_image_height = Some(max_image_height);
         limits.max_alloc = Some(max_alloc);
         reader.limits(limits);
-        let img = reader
-            .decode()
+        use ::image::ImageDecoder;
+        let mut decoder = reader
+            .into_decoder()
             .map_err(|e| ThumbError::Image(e.to_string()))?;
+        let orientation = decoder.orientation().ok();
+        let mut img = ::image::DynamicImage::from_decoder(decoder)
+            .map_err(|e| ThumbError::Image(e.to_string()))?;
+        if let Some(orientation) = orientation {
+            img.apply_orientation(orientation);
+        }
 
         resize_and_encode(img, width, format)
     })
@@ -88,4 +95,88 @@ fn resize_and_encode(
         .write_to(&mut buf, image_format)
         .map_err(|e| ThumbError::Image(e.to_string()))?;
     Ok(buf.into_inner())
+}
+
+/// Convert only inside the private scratch directory. libheif may output a
+/// numbered sequence for multi-image containers.
+pub async fn heif(
+    path: &Path,
+    width: u32,
+    config: &crate::config::AppConfig,
+) -> Result<Option<Vec<u8>>, ThumbError> {
+    let dir = tempfile::tempdir().map_err(|e| ThumbError::Io(e.to_string()))?;
+    let out = dir.path().join("frame.jpg");
+    // Current FFmpeg handles HEIF grids. Older runtimes use libheif below.
+    let mut ffmpeg = tokio::process::Command::new("ffmpeg");
+    ffmpeg
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-max_pixels",
+            &((config.thumbnail_max_image_width as u64)
+                * (config.thumbnail_max_image_height as u64))
+                .to_string(),
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            &format!("scale={width}:{width}:force_original_aspect_ratio=decrease"),
+        ])
+        .arg(&out);
+    if let Some(result) = super::process::output_with_timeout(
+        ffmpeg,
+        std::time::Duration::from_secs(15),
+        "ffmpeg",
+        path,
+    )
+    .await?
+        && result.status.success()
+        && out.is_file()
+    {
+        return generate(
+            &out,
+            width,
+            ThumbFormat::Jpeg,
+            config.thumbnail_max_image_width,
+            config.thumbnail_max_image_height,
+            config.thumbnail_max_image_alloc,
+        )
+        .await;
+    }
+    let out = dir.path().join("converted.jpg");
+    let mut cmd = tokio::process::Command::new("heif-convert");
+    cmd.arg(path).arg(&out);
+    let Some(result) = super::process::output_with_timeout(
+        cmd,
+        std::time::Duration::from_secs(20),
+        "heif-convert",
+        path,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    if !result.status.success() {
+        return Ok(None);
+    }
+    let first = if out.exists() {
+        out
+    } else {
+        dir.path().join("converted-1.jpg")
+    };
+    generate(
+        &first,
+        width,
+        ThumbFormat::Jpeg,
+        config.thumbnail_max_image_width,
+        config.thumbnail_max_image_height,
+        config.thumbnail_max_image_alloc,
+    )
+    .await
 }

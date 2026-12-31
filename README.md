@@ -35,6 +35,14 @@ We are not trying to replace Nextcloud, Dropbox, or a full document collaboratio
 
 ![NASDrive file manager showing thumbnails, folder navigation, and details](docs/assets/screenshots/main-app.png)
 
+## Photos
+
+Open **Photos** from the web account menu or visit `/photos`. Choose a writable share, then drop in pictures or select **From share** to import existing files. The [photo library](docs/photos.md) syncs albums, tags, favorites and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
+
+## iPhone and iPad
+
+The [NASDrive iOS project](ios/README.md) includes device pairing, an Apple Files extension, offline copies and optional photo backup. It requires the matching web client and server from this checkout. See the [distribution checklist](ios/AppStore.md) for signing and device verification.
+
 ## Quick Start
 
 The fastest production-like setup is Docker Compose with local users:

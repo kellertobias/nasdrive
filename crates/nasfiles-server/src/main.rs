@@ -158,7 +158,21 @@ async fn main() -> anyhow::Result<()> {
 
     // Authenticated API routes
     let api_routes = Router::new()
+        .route(
+            "/photos",
+            get(api::photos::settings).put(api::photos::select),
+        )
+        .route(
+            "/photos/{root}/import",
+            post(api::photos::import).layer(upload_body_limit),
+        )
+        .route("/device/roots", get(api::device::roots))
+        .route("/device/approve", post(api::device::approve))
         .route("/me", get(api::me::me))
+        .route(
+            "/photos/{root}",
+            get(api::photos::list).post(api::photos::change),
+        )
         .route("/roots", get(api::files::list_roots))
         .route("/search", get(api::files::search_files))
         .route("/transfer-jobs", get(api::files::list_transfer_jobs))
@@ -386,6 +400,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Health check
     let health = Router::new()
+        .route("/auth/device/exchange", post(api::device::exchange))
         .route("/health", get(health::check))
         .route("/api/auth/config", get(auth::local::auth_config));
 

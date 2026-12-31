@@ -1070,6 +1070,30 @@ async fn put(
         return io_response(error);
     }
     drop(file);
+    // Atomically publish new files without replacing concurrent uploads.
+    if headers.get(header::IF_NONE_MATCH).is_some_and(|v| v == "*") {
+        return match tokio::fs::hard_link(&temp_path, &path).await {
+            Ok(()) => StatusCode::CREATED.into_response(),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                StatusCode::PRECONDITION_FAILED.into_response()
+            }
+            Err(e) => io_response(e),
+        };
+    }
+    if let Some(version) = headers.get("x-nasdrive-version") {
+        let current = tokio::fs::metadata(&path).await.ok().and_then(|m| {
+            let modified = m
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis();
+            Some(format!("{}-{modified}", m.len()))
+        });
+        if current.as_deref().is_none_or(|v| version != v) {
+            return StatusCode::PRECONDITION_FAILED.into_response();
+        }
+    }
     if let Err(error) = tokio::fs::rename(&temp_path, &path).await {
         return io_response(error);
     }

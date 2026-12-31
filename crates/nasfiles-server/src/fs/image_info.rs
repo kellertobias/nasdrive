@@ -123,9 +123,12 @@ fn probe(
     })
 }
 
-fn read_jpeg_exif(source_path: &Path) -> Result<BTreeMap<String, String>, ImageInfoError> {
-    let mut file =
-        std::fs::File::open(source_path).map_err(|e| ImageInfoError::Io(e.to_string()))?;
+pub(crate) fn read_jpeg_exif(
+    source_path: &Path,
+) -> Result<BTreeMap<String, String>, ImageInfoError> {
+    let mut file = std::fs::File::open(source_path)
+        .map_err(|e| ImageInfoError::Io(e.to_string()))?
+        .take(1024 * 1024);
     let mut marker = [0u8; 2];
     file.read_exact(&mut marker)
         .map_err(|e| ImageInfoError::Io(e.to_string()))?;
@@ -165,7 +168,7 @@ fn read_jpeg_exif(source_path: &Path) -> Result<BTreeMap<String, String>, ImageI
     }
 }
 
-fn parse_tiff_exif(data: &[u8]) -> BTreeMap<String, String> {
+pub(crate) fn parse_tiff_exif(data: &[u8]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     if data.len() < 8 {
         return out;
@@ -200,6 +203,7 @@ fn parse_ifd(data: &[u8], offset: usize, le: bool, depth: u8, out: &mut BTreeMap
         return;
     };
 
+    let mut visited_sub_ifd = false;
     let entries_start = offset.saturating_add(2);
     for idx in 0..count {
         let entry_offset = entries_start.saturating_add(idx.saturating_mul(12));
@@ -213,7 +217,7 @@ fn parse_ifd(data: &[u8], offset: usize, le: bool, depth: u8, out: &mut BTreeMap
         let value_or_offset = &data[entry_offset + 8..entry_offset + 12];
 
         if tag == 0x8769 {
-            if depth >= MAX_EXIF_IFD_DEPTH {
+            if visited_sub_ifd || depth >= MAX_EXIF_IFD_DEPTH {
                 continue;
             }
             let Some(exif_offset) =
@@ -221,6 +225,7 @@ fn parse_ifd(data: &[u8], offset: usize, le: bool, depth: u8, out: &mut BTreeMap
             else {
                 continue;
             };
+            visited_sub_ifd = true;
             parse_ifd(data, exif_offset, le, depth + 1, out);
             continue;
         }

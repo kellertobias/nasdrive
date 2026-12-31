@@ -9,27 +9,18 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SharesRouteImport } from './routes/shares'
-import { Route as ShareTargetRouteImport } from './routes/share-target'
-import { Route as ProfileRouteImport } from './routes/profile'
-import { Route as AdminRouteImport } from './routes/admin'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as STokenSplatRouteImport } from './routes/s.$token.$'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as PhotosRouteImport } from './routes/photos'
+import { Route as ProfileRouteImport } from './routes/profile'
+import { Route as ShareTargetRouteImport } from './routes/share-target'
+import { Route as SharesRouteImport } from './routes/shares'
 import { Route as RRootSplatRouteImport } from './routes/r.$root.$'
+import { Route as STokenSplatRouteImport } from './routes/s.$token.$'
 
-const SharesRoute = SharesRouteImport.update({
-  id: '/shares',
-  path: '/shares',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ShareTargetRoute = ShareTargetRouteImport.update({
-  id: '/share-target',
-  path: '/share-target',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ProfileRoute = ProfileRouteImport.update({
-  id: '/profile',
-  path: '/profile',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminRoute = AdminRouteImport.update({
@@ -37,14 +28,24 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const PhotosRoute = PhotosRouteImport.update({
+  id: '/photos',
+  path: '/photos',
   getParentRoute: () => rootRouteImport,
 } as any)
-const STokenSplatRoute = STokenSplatRouteImport.update({
-  id: '/s/$token/$',
-  path: '/s/$token/$',
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShareTargetRoute = ShareTargetRouteImport.update({
+  id: '/share-target',
+  path: '/share-target',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SharesRoute = SharesRouteImport.update({
+  id: '/shares',
+  path: '/shares',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RRootSplatRoute = RRootSplatRouteImport.update({
@@ -52,10 +53,16 @@ const RRootSplatRoute = RRootSplatRouteImport.update({
   path: '/r/$root/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const STokenSplatRoute = STokenSplatRouteImport.update({
+  id: '/s/$token/$',
+  path: '/s/$token/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/photos': typeof PhotosRoute
   '/profile': typeof ProfileRoute
   '/share-target': typeof ShareTargetRoute
   '/shares': typeof SharesRoute
@@ -65,6 +72,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/photos': typeof PhotosRoute
   '/profile': typeof ProfileRoute
   '/share-target': typeof ShareTargetRoute
   '/shares': typeof SharesRoute
@@ -75,6 +83,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/photos': typeof PhotosRoute
   '/profile': typeof ProfileRoute
   '/share-target': typeof ShareTargetRoute
   '/shares': typeof SharesRoute
@@ -86,6 +95,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
+    | '/photos'
     | '/profile'
     | '/share-target'
     | '/shares'
@@ -95,6 +105,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
+    | '/photos'
     | '/profile'
     | '/share-target'
     | '/shares'
@@ -104,6 +115,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
+    | '/photos'
     | '/profile'
     | '/share-target'
     | '/shares'
@@ -114,6 +126,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  PhotosRoute: typeof PhotosRoute
   ProfileRoute: typeof ProfileRoute
   ShareTargetRoute: typeof ShareTargetRoute
   SharesRoute: typeof SharesRoute
@@ -123,25 +136,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/shares': {
-      id: '/shares'
-      path: '/shares'
-      fullPath: '/shares'
-      preLoaderRoute: typeof SharesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/share-target': {
-      id: '/share-target'
-      path: '/share-target'
-      fullPath: '/share-target'
-      preLoaderRoute: typeof ShareTargetRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/profile': {
-      id: '/profile'
-      path: '/profile'
-      fullPath: '/profile'
-      preLoaderRoute: typeof ProfileRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin': {
@@ -151,18 +150,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/photos': {
+      id: '/photos'
+      path: '/photos'
+      fullPath: '/photos'
+      preLoaderRoute: typeof PhotosRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/s/$token/$': {
-      id: '/s/$token/$'
-      path: '/s/$token/$'
-      fullPath: '/s/$token/$'
-      preLoaderRoute: typeof STokenSplatRouteImport
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/share-target': {
+      id: '/share-target'
+      path: '/share-target'
+      fullPath: '/share-target'
+      preLoaderRoute: typeof ShareTargetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shares': {
+      id: '/shares'
+      path: '/shares'
+      fullPath: '/shares'
+      preLoaderRoute: typeof SharesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/r/$root/$': {
@@ -172,12 +185,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RRootSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/s/$token/$': {
+      id: '/s/$token/$'
+      path: '/s/$token/$'
+      fullPath: '/s/$token/$'
+      preLoaderRoute: typeof STokenSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  PhotosRoute: PhotosRoute,
   ProfileRoute: ProfileRoute,
   ShareTargetRoute: ShareTargetRoute,
   SharesRoute: SharesRoute,

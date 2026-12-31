@@ -783,3 +783,27 @@ async fn locks_follow_deletes_and_moves_and_respect_read_only_roots() {
         StatusCode::NO_CONTENT
     );
 }
+
+#[tokio::test]
+async fn mobile_upload_does_not_replace_an_existing_or_changed_file() {
+    let h = harness().await;
+    for (key, value, expected) in [
+        ("if-none-match", "*", StatusCode::CREATED),
+        ("if-none-match", "*", StatusCode::PRECONDITION_FAILED),
+        ("x-nasdrive-version", "9-0", StatusCode::PRECONDITION_FAILED),
+    ] {
+        let response = h
+            .send(
+                request("PUT", "/webdav/docs/new.jpg")
+                    .header(key, value)
+                    .body(Body::from(key))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), expected);
+    }
+    assert_eq!(
+        std::fs::read(h.docs.join("new.jpg")).unwrap(),
+        b"if-none-match"
+    );
+}

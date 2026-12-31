@@ -161,7 +161,7 @@ function notifyDownloadComplete(
 //
 // That header is not decoration — the server rejects state-changing requests that lack it.
 
-async function apiFetch<T>(
+export async function apiFetch<T>(
   path: string,
   options: FetchOptions = {},
 ): Promise<T> {

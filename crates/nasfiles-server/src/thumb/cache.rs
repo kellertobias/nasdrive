@@ -197,7 +197,11 @@ impl ThumbnailCache {
 
         if matches!(
             kind,
-            ThumbnailKind::Image | ThumbnailKind::Svg | ThumbnailKind::Epub | ThumbnailKind::Raw
+            ThumbnailKind::Image
+                | ThumbnailKind::Svg
+                | ThumbnailKind::Epub
+                | ThumbnailKind::Raw
+                | ThumbnailKind::Heif
         ) && metadata.len() > config.thumbnail_max_source_file_size
         {
             return Err(ThumbError::TooLarge {
@@ -239,6 +243,9 @@ impl ThumbnailCache {
             .map_err(|_| ThumbError::Busy)?;
 
         let thumb_bytes = match kind {
+            ThumbnailKind::Heif => {
+                img_thumb::heif(request.source_path, request.width, config).await?
+            }
             ThumbnailKind::Image => {
                 img_thumb::generate(
                     request.source_path,

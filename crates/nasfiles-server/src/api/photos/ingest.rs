@@ -1,0 +1,371 @@
+//! Import bytes or an explicitly selected file already in a share. Never move
+//! a user's source, and never replace an existing original during publication.
+use super::*;
+use crate::{
+    fs::image_info,
+    thumb::cache::{ThumbFormat, ThumbnailRequest},
+};
+use axum::{body::Body, extract::Query};
+use futures_lite::StreamExt;
+use time::{Date, OffsetDateTime, PrimitiveDateTime, macros::format_description};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[derive(Deserialize)]
+pub struct Options {
+    name: Option<String>,
+    date: Option<String>,
+    album: Option<String>,
+    source: Option<String>,
+}
+
+pub(super) async fn hash_file(path: &FsPath, limit: u64) -> Result<String, Status> {
+    let mut file = fs::File::open(path).await.map_err(internal)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 128 * 1024];
+    let mut total = 0;
+    loop {
+        let n = file.read(&mut buffer).await.map_err(internal)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > limit {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
+// Look up creation time in the movie header without loading video samples.
+// A movie can store moov after a multi-gigabyte mdat. Skip boxes by size and
+// bound the number of seeks even for a file containing many tiny boxes.
+fn container_date(path: &FsPath, movie: bool) -> Result<Option<PrimitiveDateTime>, Status> {
+    use std::io::{Read, Seek, SeekFrom};
+    let invalid = Status::UNPROCESSABLE_ENTITY;
+    let mut file = std::fs::File::open(path).map_err(internal)?;
+    let mut end = file.metadata().map_err(internal)?.len();
+    let mut pos = 0u64;
+    let mut in_movie = false;
+    for _ in 0..4096 {
+        if end - pos < 8 {
+            break;
+        }
+        file.seek(SeekFrom::Start(pos)).map_err(internal)?;
+        let mut word = [0; 4];
+        let mut kind = [0; 4];
+        file.read_exact(&mut word).map_err(|_| invalid)?;
+        file.read_exact(&mut kind).map_err(|_| invalid)?;
+        let (size, header) = match u32::from_be_bytes(word) {
+            0 => (end - pos, 8),
+            1 => {
+                let mut wide = [0; 8];
+                file.read_exact(&mut wide).map_err(|_| invalid)?;
+                (u64::from_be_bytes(wide), 16)
+            }
+            n => (u64::from(n), 8),
+        };
+        if size < header || size > end - pos {
+            return Err(invalid);
+        }
+        if !movie && &kind == b"meta" && size - header >= 12 {
+            // HEIF and AVIF require a full metadata box with child boxes.
+            return Ok(None);
+        }
+        if movie && !in_movie && &kind == b"moov" {
+            in_movie = true;
+            end = pos + size;
+            pos += header;
+        } else if in_movie && &kind == b"mvhd" {
+            if size - header < 12 {
+                return Err(invalid);
+            }
+            file.read_exact(&mut word).map_err(|_| invalid)?;
+            let mut time = [0; 8];
+            let start = match word[0] {
+                0 => 4,
+                1 => 0,
+                _ => return Err(invalid),
+            };
+            file.read_exact(&mut time[start..]).map_err(|_| invalid)?;
+            // QuickTime epoch is 1904-01-01. Zero usually means unspecified.
+            let seconds = i64::from_be_bytes(time);
+            return Ok(seconds
+                .checked_sub(2_082_844_800)
+                .filter(|v| *v > 0)
+                .and_then(|v| OffsetDateTime::from_unix_timestamp(v).ok())
+                .map(|d| PrimitiveDateTime::new(d.date(), d.time())));
+        } else {
+            pos += size;
+        }
+    }
+    Err(invalid)
+}
+
+fn media(
+    path: &FsPath,
+    name: &str,
+    config: &crate::config::AppConfig,
+) -> Result<(&'static str, Option<PrimitiveDateTime>), Status> {
+    use std::io::Read;
+    let mut header = Vec::new();
+    std::fs::File::open(path)
+        .map_err(internal)?
+        .take(1024 * 1024)
+        .read_to_end(&mut header)
+        .map_err(internal)?;
+    let mut exif = std::collections::BTreeMap::new();
+    let hint = FsPath::new(name)
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let ext = if header.get(4..8) == Some(b"ftyp") {
+        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        if size < 16 || size + 8 > header.len() {
+            return Err(Status::UNPROCESSABLE_ENTITY);
+        }
+        match header.get(8..12) {
+            Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"heis") => "heic",
+            Some(b"avif" | b"avis") => "avif",
+            Some(b"qt  ") => "mov",
+            Some(b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V ") => "mp4",
+            _ => return Err(Status::UNSUPPORTED_MEDIA_TYPE),
+        }
+    } else {
+        let format = image::guess_format(&header).map_err(|_| Status::UNSUPPORTED_MEDIA_TYPE)?;
+        use image::ImageFormat::*;
+        let ext = match format {
+            Jpeg => "jpg",
+            Png => "png",
+            WebP => "webp",
+            Bmp => "bmp",
+            Gif => "gif",
+            Tiff if hint == "dng" => "dng",
+            Tiff if hint == "arw" => "arw",
+            Tiff => "tiff",
+            _ => return Err(Status::UNSUPPORTED_MEDIA_TYPE),
+        };
+        let mut reader = image::ImageReader::open(path).map_err(internal)?;
+        reader.set_format(format);
+        let (w, h) = reader
+            .into_dimensions()
+            .map_err(|_| Status::UNPROCESSABLE_ENTITY)?;
+        if w == 0
+            || h == 0
+            || w > config.thumbnail_max_image_width
+            || h > config.thumbnail_max_image_height
+        {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        if format == Jpeg {
+            exif = image_info::read_jpeg_exif(path).unwrap_or_default()
+        }
+        ext
+    };
+    if matches!(ext, "mov" | "mp4") {
+        return Ok((ext, container_date(path, true)?));
+    }
+    if matches!(ext, "heic" | "avif") {
+        container_date(path, false)?;
+    }
+    if matches!(ext, "heic" | "avif" | "dng" | "tiff" | "arw" | "png")
+        && let Some(pos) = header
+            .windows(4)
+            .position(|w| w == b"II*\0" || w == b"MM\0*")
+    {
+        exif = image_info::parse_tiff_exif(&header[pos..]);
+    }
+    let taken = ["DateTimeOriginal", "DateTime"].iter().find_map(|k| {
+        exif.get(*k).and_then(|v| {
+            PrimitiveDateTime::parse(
+                v,
+                format_description!("[year]:[month]:[day] [hour]:[minute]:[second]"),
+            )
+            .ok()
+        })
+    });
+    Ok((ext, taken))
+}
+
+async fn stage(
+    base: &FsPath,
+    body: Body,
+    limit: u64,
+) -> Result<(tempfile::TempPath, String), Status> {
+    let tmp = tempfile::Builder::new()
+        .prefix(".nasdrive-photo-")
+        .tempfile_in(base)
+        .map_err(internal)?;
+    let (file, path) = tmp.into_parts();
+    let mut file = fs::File::from_std(file);
+    let mut stream = body.into_data_stream();
+    let mut hash = Sha256::new();
+    let mut size = 0;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| Status::BAD_REQUEST)?;
+        size += chunk.len() as u64;
+        if size > limit {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        hash.update(&chunk);
+        file.write_all(&chunk).await.map_err(internal)?;
+    }
+    file.flush().await.map_err(internal)?;
+    Ok((path, hex::encode(hash.finalize())))
+}
+
+pub async fn import(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(root): Path<String>,
+    Query(options): Query<Options>,
+    body: Body,
+) -> Result<Json<Value>, Status> {
+    let base = fs::canonicalize(writable(&state, &user, &root)?)
+        .await
+        .map_err(internal)?;
+    let mut fallback = options
+        .date
+        .as_deref()
+        .map(|value| {
+            Date::parse(value, format_description!("[year]-[month]-[day]"))
+                .map_err(|_| Status::BAD_REQUEST)
+        })
+        .transpose()?;
+    let mut name = options.name.unwrap_or_default();
+    let body = if let Some(source) = options.source {
+        let path =
+            nasfiles_core::safe_path::resolve(&base, &source).map_err(|_| Status::NOT_FOUND)?;
+        let metadata = fs::metadata(&path).await.map_err(internal)?;
+        if !metadata.is_file() || path != base.join(&source) {
+            return Err(Status::BAD_REQUEST);
+        }
+        name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if fallback.is_none() {
+            fallback = metadata
+                .modified()
+                .ok()
+                .map(|t| OffsetDateTime::from(t).date())
+        }
+        Body::from_stream(tokio_util::io::ReaderStream::new(
+            fs::File::open(path).await.map_err(internal)?,
+        ))
+    } else {
+        body
+    };
+    if name.len() > 512 || name.contains(['/', '\\']) || name.chars().any(char::is_control) {
+        return Err(Status::BAD_REQUEST);
+    }
+    let limit = state
+        .config
+        .max_upload_file_size
+        .min(state.config.max_upload_request_size);
+    let (temp, hash) = stage(&base, body, limit).await?;
+    let config = state.config.clone();
+    let source = temp.to_path_buf();
+    let hint = name.clone();
+    let (ext, capture) = tokio::task::spawn_blocking(move || media(&source, &hint, &config))
+        .await
+        .map_err(internal)??;
+    let date = capture
+        .map(|dt| dt.date())
+        .or(fallback)
+        .unwrap_or_else(|| OffsetDateTime::now_utc().date());
+    let captured = capture
+        .map(|dt| {
+            dt.format(format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second]"
+            ))
+        })
+        .transpose()
+        .map_err(internal)?
+        .unwrap_or_else(|| date.to_string());
+    let user = &user.user_id;
+    let lock = guard(user, &root).await;
+    let target = if let Some(name) = options.album {
+        let dir = album(&album_root(&state, user, &root, false).await?, &name)?;
+        directory(&dir, false).await?;
+        Some(dir)
+    } else {
+        None
+    };
+    let prior = sqlx::query_scalar::<_, String>(
+        "SELECT path FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND checksum=$3
+         ORDER BY path LIMIT 1",
+    )
+    .bind(user)
+    .bind(&root)
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?;
+    let path =
+        prior.unwrap_or_else(|| format!("{}/{hash}.{ext}", date.to_string().replace('-', "/")));
+    filename(&path)?;
+    let mut folder = base.clone();
+    for segment in path.split('/').take(3) {
+        folder.push(segment);
+        directory(&folder, true).await?;
+    }
+    let dest = base.join(&path);
+    let duplicate = match fs::hard_link(&temp, &dest).await {
+        Ok(()) => false,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let existing = original(&base, &path).await?;
+            if hash_file(&existing, limit).await? != hash {
+                return Err(Status::CONFLICT);
+            }
+            true
+        }
+        Err(e) => return Err(internal(e)),
+    };
+    drop(temp);
+    sqlx::query(
+        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured)
+         VALUES($1,$2,$3,$4,$5,$6)
+         ON CONFLICT(owner_id,root_key,path) DO UPDATE SET
+            checksum=excluded.checksum,
+            original_name=COALESCE(NULLIF(photo_library.original_name,''),excluded.original_name),
+            captured=COALESCE(NULLIF(photo_library.captured,''),excluded.captured)",
+    )
+    .bind(user)
+    .bind(&root)
+    .bind(&path)
+    .bind(hash)
+    .bind(name)
+    .bind(captured)
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+    if let Some(dir) = target {
+        member(&dir, &dest, &path, true).await?
+    }
+    drop(lock);
+    let mut ready = false;
+    if let Some(cache) = &state.thumb_cache {
+        ready = matches!(
+            cache
+                .get_or_generate(
+                    ThumbnailRequest {
+                        source_path: &dest,
+                        root_kind: if root == "~" { "home" } else { "common" },
+                        root_key: &root,
+                        relative_path: &path,
+                        width: 480,
+                        requested_format: Some(ThumbFormat::Jpeg)
+                    },
+                    &state.config
+                )
+                .await,
+            Ok(Some(_))
+        );
+    }
+    Ok(Json(
+        json!({"path":path,"duplicate":duplicate,"thumbnail_ready":ready}),
+    ))
+}
