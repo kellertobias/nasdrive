@@ -435,7 +435,7 @@ def smoke(directory):
                 movies = {
                     "inbox.mp4": clip,
                     "camera.M4V": clip[:8] + b"M4V " + clip[12:],
-                    "trailer.mp4": clip[:8] + b"mp4v" + clip[12:] + b"\xff\xff\xff\xff\x00\x00\x1a\xe0",
+                    "trailer.mp4": clip[:8] + b"mp4v" + clip[12:] + b"\x00\x00\x25\x00\x00\x00\x2d\x50",
                 }
                 for name, payload in movies.items():
                     (inbox / name).write_bytes(payload)

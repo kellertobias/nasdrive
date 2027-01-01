@@ -255,7 +255,7 @@ impl Pending {
         .bind(root)
         .bind(&self.name)
         .bind(if imported_path.is_none() {
-            format!("rejected-v2:{}", self.stamp)
+            format!("rejected-v3:{}", self.stamp)
         } else {
             self.stamp.clone()
         })
@@ -537,7 +537,7 @@ async fn scan(
         .filter_map(|drop| {
             let cleanup_only = match known.get(&drop.name) {
                 Some((prior, None))
-                    if prior.strip_prefix("rejected-v2:") == Some(drop.stamp.as_str()) =>
+                    if prior.strip_prefix("rejected-v3:") == Some(drop.stamp.as_str()) =>
                 {
                     progress.failed += 1;
                     return None;

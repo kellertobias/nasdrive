@@ -1,3 +1,4 @@
+import { PictureThumbnails } from "../lib/pictureThumbnails";
 import { useViewStore } from "../state/view";
 import {
   PersonInfo,
@@ -161,37 +162,64 @@ function Photos() {
 }
 
 function Thumb({
+  queue,
   root,
   path,
   width = 480,
+  checksum,
 }: {
+  queue: PictureThumbnails;
   root: string;
   path: string;
   width?: number;
+  checksum?: string;
 }) {
-  const [retry, setRetry] = useState(0);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  if (retry > 3)
-    return (
-      <span className="photos-fallback">
-        <Icon name={movie(path) ? "video" : "image"} />
-        No preview
-      </span>
-    );
+  const tile = useRef<HTMLDivElement>(null);
+  const url =
+    api.thumbnailUrl(root, path, width, undefined, 0, "jpeg") +
+    (checksum ? "&v=" + encodeURIComponent(checksum) : "");
+  const [result, setResult] = useState<{ url: string; src: string }>();
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let src = "";
+    let disposed = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (disposed) return;
+      if (!entries[entries.length - 1].isIntersecting) {
+        stop?.();
+        stop = undefined;
+      } else if (!stop && !src) {
+        stop = queue.watch(url, (blob) => {
+          src = blob ? URL.createObjectURL(blob) : "";
+          setResult({ url, src });
+        });
+      }
+    });
+    observer.observe(tile.current!);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      stop?.();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [queue, url]);
   return (
-    <img
-      loading="lazy"
-      decoding="async"
-      alt=""
-      src={api.thumbnailUrl(root, path, width, undefined, retry, "jpeg")}
-      onError={() => {
-        timer.current = window.setTimeout(
-          () => setRetry((r) => r + 1),
-          400 * (retry + 1),
-        );
-      }}
-    />
+    <div ref={tile} className="picture-thumbnail">
+      {result?.url === url &&
+        (result.src ? (
+          <img
+            decoding="async"
+            alt=""
+            src={result.src}
+            onError={() => setResult({ url, src: "" })}
+          />
+        ) : (
+          <span className="photos-fallback">
+            <Icon name={movie(path) ? "video" : "image"} />
+            No preview
+          </span>
+        ))}
+    </div>
   );
 }
 
@@ -208,6 +236,7 @@ function Gallery({
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
+  const [thumbnails] = useState(() => new PictureThumbnails());
   const url = endpoint(root);
   const [params] = useState(() => new URLSearchParams(location.search));
   const [section, setSection] = useState<Section>(initialSection);
@@ -1278,6 +1307,7 @@ function Gallery({
                       <span>
                         <Thumb
                           key={place.cover}
+                          queue={thumbnails}
                           root={root}
                           path={place.cover}
                           width={160}
@@ -1338,7 +1368,11 @@ function Gallery({
                 <button key={a.name} onClick={() => show(a.name)}>
                   <span>
                     {a.paths.length ? (
-                      <Thumb root={root} path={a.cover || a.paths[0]} />
+                      <Thumb
+                        queue={thumbnails}
+                        root={root}
+                        path={a.cover || a.paths[0]}
+                      />
                     ) : (
                       <Icon name="albums" size={40} />
                     )}
@@ -1462,7 +1496,12 @@ function Gallery({
                   }}
                   aria-label={"Open " + title(p)}
                 >
-                  <Thumb root={root} path={p.path} />
+                  <Thumb
+                    queue={thumbnails}
+                    root={root}
+                    path={p.path}
+                    checksum={p.checksum}
+                  />
                   {movie(p.path) && <Icon name="video" />}
                 </button>
                 <input
@@ -1508,7 +1547,12 @@ function Gallery({
                 aria-label="View selected item"
                 onClick={() => setViewer(item.path)}
               >
-                <Thumb root={root} path={item.path} />
+                <Thumb
+                  queue={thumbnails}
+                  root={root}
+                  path={item.path}
+                  checksum={item.checksum}
+                />
               </button>
               <strong>{title(item)}</strong>
               {item.tags && <small>Tags · {item.tags}</small>}
@@ -1652,7 +1696,7 @@ function Gallery({
             {sourceList.isFetching && <p>Loading…</p>}
             {single ? (
               <div className="source-single">
-                <Thumb root={sourceRoot} path={single} />
+                <Thumb queue={thumbnails} root={sourceRoot} path={single} />
               </div>
             ) : (
               !!candidates.length && (
@@ -1669,7 +1713,12 @@ function Gallery({
                           aria-label={"Choose " + entry.name}
                           onClick={() => setSingle(path)}
                         >
-                          <Thumb root={sourceRoot} path={path} width={240} />
+                          <Thumb
+                            queue={thumbnails}
+                            root={sourceRoot}
+                            path={path}
+                            width={240}
+                          />
                         </button>
                       );
                     })}

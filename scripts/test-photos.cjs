@@ -644,11 +644,49 @@ async function run() {
       );
       assert.ok((await page.locator("section[data-month]").count()) <= 2);
     };
+    const attempts = new Map();
+    const busyThumbnail = async (route) => {
+      const url = new URL(route.request().url());
+      const key = url.searchParams.get("path");
+      const count = (attempts.get(key) || 0) + 1;
+      attempts.set(key, count);
+      if (key.endsWith("/0.jpg") && count <= 4) {
+        return route.fulfill({ status: 503 });
+      }
+      return route.fallback();
+    };
+    await page.route("**/thumbnail?*", busyThumbnail);
     await page.goto(url + "/photos");
     await button("Open Image 0").waitFor();
     await atBottom();
     assert.equal(await tile.last().getAttribute("aria-label"), "Open Image 0");
     assert.equal(await button("Open Image 11999").count(), 0);
+    const visiblePreviews = () => page.waitForFunction(() => {
+      const main = document.querySelector(".photos-layout main");
+      const bottom = main.getBoundingClientRect().bottom;
+      const top = main.querySelector(".picture-header").getBoundingClientRect().bottom;
+      const visible = [...main.querySelectorAll(".photos-tile")].filter((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.bottom > top && rect.top < bottom;
+      });
+      return visible.length > 0 && visible.every((el) => el.querySelector("img")?.naturalWidth > 0);
+    }, null, { timeout: 18000 });
+    await visiblePreviews();
+    const lastPath = catalogue[0].path;
+    assert.equal(attempts.get(lastPath), 5);
+    await main.evaluate(async (el) => {
+      for (let i = 0; i < 24; i++) {
+        el.scrollTop = el.scrollHeight * i / 25;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    await scrub(0.53, 7);
+    await visiblePreviews();
+    await scrub(1, 12);
+    await visiblePreviews();
+    assert.equal(attempts.get(lastPath), 5, "return to cached thumbnail");
+    console.log("Fast scroll, repeated 503 recovery and thumbnail reuse passed");
+    await page.unroute("**/thumbnail?*", busyThumbnail);
     if (process.env.DRIVE_SCREENSHOT) {
       await tile
         .locator("img")

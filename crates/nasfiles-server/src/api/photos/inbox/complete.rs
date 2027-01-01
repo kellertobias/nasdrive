@@ -39,8 +39,9 @@ pub(super) fn check(mut file: std::fs::File) -> Result<bool, Status> {
                 if has_data
                     && has_movie
                     && end - pos <= 256 * 1024
-                    && !kind.iter().any(u8::is_ascii_alphabetic)
-                    && kind.iter().any(|b| !b.is_ascii_graphic())
+                    && (kind.starts_with(&[0, 0])
+                        || (!kind.iter().any(u8::is_ascii_alphabetic)
+                            && kind.iter().any(|b| !b.is_ascii_graphic())))
                 {
                     return Ok(true);
                 }
@@ -155,6 +156,8 @@ fn legacy_movies_require_decode_for_binary_trailers_but_reject_truncated_boxes()
     };
     let movie = b"\0\0\0\x08wide\0\0\0\x0cmdatdata\0\0\0\x0cmoovdata";
     let tail = b"\xff\xff\xff\xff\0\0\x1a\xe0";
+    let binary = b"\0\0\x25\0\0\0\x2dP";
+    assert_eq!(inspect(&[&movie[..], binary].concat()), Ok(true));
     assert_eq!(inspect(movie), Ok(false));
     assert_eq!(inspect(&[&movie[..], tail].concat()), Ok(true));
     assert!(inspect(&[&movie[..20], tail].concat()).is_err());
