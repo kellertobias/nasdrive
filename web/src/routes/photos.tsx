@@ -1,3 +1,6 @@
+import { PictureTypeFilter } from "../components/PictureTypeFilter";
+import { getExternalDropFiles, hasExternalFileDrag } from "../lib/fileDrag";
+import { useGlobalDragCleanup } from "../lib/dragState";
 import { ShareDialog } from "../components/ShareDialog";
 import {
   browserDevice,
@@ -22,7 +25,6 @@ import { Icon } from "../components/Icon";
 import { TopBar } from "../components/TopBar";
 import {
   dayGroups,
-  mediaKinds,
   type MediaKind,
   sections,
   type Section,
@@ -75,6 +77,10 @@ function initialSection(): Section {
   );
 }
 export const Route = createFileRoute("/photos")({ component: Photos });
+const noExclusions: MediaKind[] = [];
+function mediaKind(photo: Photo): MediaKind {
+  return photo.kind ?? (movie(photo.path) ? "video" : "other");
+}
 const endpoint = (root: string) => "/api/photos/" + encodeURIComponent(root);
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -94,7 +100,7 @@ function Photos() {
       {settings.error && <p role="alert">{message(settings.error)}</p>}
       {current ? (
         <Gallery
-          key={root}
+          key={JSON.stringify([user?.user_id, root, settings.data?.mode])}
           user={user}
           root={root}
           writable={current.caps.write}
@@ -184,6 +190,9 @@ function Gallery({
   const dateBubble = useRef<HTMLOutputElement>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  function closeTypeFilter() {
+    document.getElementById("picture-types")?.hidePopover?.();
+  }
   function scrolling(e: React.UIEvent<HTMLElement>) {
     const el = e.currentTarget,
       rect = el.getBoundingClientRect();
@@ -208,16 +217,9 @@ function Gallery({
       }, 900);
     }
   }
-  const [kinds, setKinds] = useState<MediaKind[]>([]);
-  const [filterOpen, setFilterOpen] = useState(false);
-  function toggleKind(kind?: MediaKind) {
-    setKinds((current) =>
-      !kind
-        ? []
-        : current.includes(kind)
-          ? current.filter((value) => value !== kind)
-          : [...current, kind],
-    );
+  const [override, setOverride] = useState<MediaKind[]>();
+  function changeFilter(hidden?: MediaKind[]) {
+    setOverride(hidden);
     setSelected([]);
     setViewer("");
     setPage(120);
@@ -226,10 +228,14 @@ function Gallery({
   const [selected, setSelected] = useState<string[]>([]);
   const [viewer, setViewer] = useState("");
   const [notice, setNotice] = useState("");
+  const [lastImport, setLastImport] = useState<Set<string>>();
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
+  useGlobalDragCleanup(useCallback(() => setDrag(false), []));
   const filePicker = useRef<HTMLInputElement>(null);
   const { data: settings, refetch: refreshSettings } = usePictureSettings();
+  const defaults = settings?.hiddenKinds ?? noExclusions;
+  const hidden = override ?? defaults;
   const canShare = !!user?.roots.find((r) => r.key === root)?.caps.share;
   const [sharing, setSharing] = useState<{
     path: string;
@@ -314,10 +320,8 @@ function Gallery({
       : duplicate
         ? groups.flat()
         : (data?.photos ?? []);
-    if (kinds.length)
-      items = items.filter((p) =>
-        kinds.includes(p.kind ?? (movie(p.path) ? "video" : "other")),
-      );
+    if (hidden.length)
+      items = items.filter((p) => !hidden.includes(mediaKind(p)));
     if (section === "map") items = items.filter(locationOf);
     if (person)
       items = items.filter((p) => p.faces.some((f) => f.id === person));
@@ -339,7 +343,7 @@ function Gallery({
     person,
     favorites,
     search,
-    kinds,
+    hidden,
   ]);
   const visible = useMemo(
     () => (albums || peopleIndex ? [] : feed),
@@ -430,6 +434,7 @@ function Gallery({
     setSection(view);
     if (!busy) {
       setNotice("");
+      setLastImport(undefined);
       setError("");
     }
     setPerson(id);
@@ -474,6 +479,7 @@ function Gallery({
     setBusy(true);
     setError("");
     setNotice("");
+    setLastImport(undefined);
     try {
       await task();
       setDialog(null);
@@ -535,6 +541,7 @@ function Gallery({
         }
       }
       const failures: string[] = [];
+      const imported = new Set<string>();
       let done = 0,
         duplicates = 0;
       for (const file of files) {
@@ -567,7 +574,9 @@ function Gallery({
           });
           if (!result.ok)
             throw new Error(result.statusText || String(result.status));
-          if ((await result.json()).duplicate) duplicates++;
+          const { path, duplicate } = await result.json();
+          if (duplicate) duplicates++;
+          imported.add(path);
         } catch (e) {
           if (controller.signal.aborted) break;
           failures.push(
@@ -579,6 +588,7 @@ function Gallery({
         }
         done++;
       }
+      if (imported.size) setLastImport(imported);
       setNotice(
         (controller.signal.aborted ? "Stopped. " : "") +
           (done - failures.length - duplicates) +
@@ -775,12 +785,44 @@ function Gallery({
       )}
     </>
   );
+  const canDrop =
+    writable &&
+    !busy &&
+    !deleted &&
+    !focus &&
+    !dialog &&
+    !sharing &&
+    source === null;
+  const emptyLibrary = data?.photos.length === 0;
+  const filteredView =
+    hidden.length > 0 &&
+    !peopleIndex &&
+    (deleted ? !!data?.deleted.length : !emptyLibrary);
+  const needsAnalysis =
+    writable &&
+    data?.photos.some((p) => !p.indexed || (data.faceDetection && !p.scanned));
+  const importHidden = useMemo(
+    () =>
+      !!lastImport &&
+      hidden.length > 0 &&
+      data?.photos.some(
+        (p) => lastImport.has(p.path) && hidden.includes(mediaKind(p)),
+      ),
+    [data, lastImport, hidden],
+  );
   const feedback = (
     <>
       {error && <p role="alert">{error}</p>}
       {notice && (
         <p role="status">
           {notice} {job && <button onClick={() => job.abort()}>Stop</button>}
+          {!job && importHidden && (
+            <>
+              {" "}
+              · Your type filter hides items from this import.{" "}
+              <button onClick={() => changeFilter([])}>Show all types</button>
+            </>
+          )}
         </p>
       )}
     </>
@@ -826,7 +868,11 @@ function Gallery({
         {data?.albums.map((a) => (
           <button
             key={a.name}
-            className={album === a.name ? "active" : ""}
+            className={
+              album === a.name
+                ? "photos-album-link active"
+                : "photos-album-link"
+            }
             onClick={() => show(a.name)}
           >
             <span className="photos-cover">
@@ -865,11 +911,19 @@ function Gallery({
       </Sidebar>
       <main
         ref={scroller}
-        onScroll={scrolling}
-        className={drag ? "drag" : ""}
+        onScroll={(e) => {
+          closeTypeFilter();
+          scrolling(e);
+        }}
+        className={drag && canDrop ? "drag" : ""}
         onDragOver={(e) => {
+          if (!hasExternalFileDrag(e.dataTransfer)) return;
           e.preventDefault();
-          if (writable && !busy) setDrag(true);
+          e.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+          if (canDrop && !drag) {
+            closeTypeFilter();
+            setDrag(true);
+          }
         }}
         onDragLeave={(e) => {
           if (
@@ -881,7 +935,13 @@ function Gallery({
         onDrop={(e) => {
           e.preventDefault();
           setDrag(false);
-          void ingest(Array.from(e.dataTransfer.files));
+          if (canDrop) {
+            const files = getExternalDropFiles(e.dataTransfer);
+            if (files.length) {
+              e.currentTarget.scrollTo(0, 0);
+              void ingest(files);
+            }
+          }
         }}
       >
         <div className="photos-tools">
@@ -908,47 +968,50 @@ function Gallery({
               setPage(120);
             }}
           />
-          {writable && !deleted && (
-            <>
-              <input
-                ref={filePicker}
-                type="file"
-                hidden
-                multiple
-                accept="image/*,video/mp4,video/quicktime,.arw,.dng,.cr2,.cr3,.nef,.nrw,.raf,.rw2,.orf,.pef,.srw"
-                onChange={(e) => {
-                  void ingest(Array.from(e.target.files || []));
-                  e.target.value = "";
-                }}
+          <div className="picture-actions" data-empty={emptyLibrary}>
+            {!albums && !peopleIndex && (
+              <PictureTypeFilter
+                root={root}
+                hidden={hidden}
+                defaults={defaults}
+                change={changeFilter}
+                analyze={needsAnalysis && !busy ? analyze : undefined}
               />
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => filePicker.current?.click()}
-              >
-                <Icon name="upload" />
-                Import
-              </button>
-              <button disabled={busy} onClick={() => openSource(root, "")}>
-                From share
-              </button>
-            </>
-          )}
+            )}
+            {writable && !deleted && (
+              <>
+                <input
+                  ref={filePicker}
+                  type="file"
+                  hidden
+                  multiple
+                  accept="image/*,video/mp4,video/quicktime,.arw,.dng,.cr2,.cr3,.nef,.nrw,.raf,.rw2,.orf,.pef,.srw"
+                  onChange={(e) => {
+                    void ingest(Array.from(e.target.files || []));
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  className={emptyLibrary ? "primary" : "picture-import-action"}
+                  disabled={busy}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <Icon name="upload" size={16} />
+                  Import
+                </button>
+                <button
+                  className="picture-import-action"
+                  disabled={busy}
+                  onClick={() => openSource(root, "")}
+                >
+                  <Icon name="folder" size={16} />
+                  From share
+                </button>
+              </>
+            )}
+          </div>
         </div>
         <div className="photos-tools">
-          {!albums && !peopleIndex && (
-            <button
-              aria-expanded={filterOpen}
-              aria-controls="picture-types"
-              className="picture-filter"
-              onClick={() => setFilterOpen(!filterOpen)}
-            >
-              <Icon name="sliders" size={16} />
-              {kinds.length
-                ? kinds.map((key) => mediaKinds[key]).join(" · ")
-                : "Filter by type"}
-            </button>
-          )}
           {writable && !!settings?.sources?.length && (
             <details className="folder-shortcuts">
               <summary>
@@ -975,14 +1038,8 @@ function Gallery({
               Share album
             </button>
           )}
-          {(filterOpen ||
-            section === "people" ||
-            section === "map" ||
-            duplicate) &&
-            writable &&
-            data?.photos.some(
-              (p) => !p.indexed || (data.faceDetection && !p.scanned),
-            ) && (
+          {(section === "people" || section === "map" || duplicate) &&
+            needsAnalysis && (
               <button disabled={busy} onClick={() => void analyze()}>
                 Analyze existing items
               </button>
@@ -1115,25 +1172,14 @@ function Gallery({
             </div>
           )}
         </div>
-        {!albums && !peopleIndex && (
-          <div
-            id="picture-types"
-            role="group"
-            aria-label="Picture types"
-            hidden={!filterOpen}
-          >
-            <button aria-pressed={!kinds.length} onClick={() => toggleKind()}>
-              All types
-            </button>
-            {(Object.keys(mediaKinds) as MediaKind[]).map((key) => (
-              <button
-                key={key}
-                aria-pressed={kinds.includes(key)}
-                onClick={() => toggleKind(key)}
-              >
-                {mediaKinds[key]}
-              </button>
-            ))}
+        {drag && canDrop && (
+          <div className="picture-drop" aria-hidden="true">
+            <span>
+              <Icon name="upload" />
+              {active
+                ? "Drop to import into " + active.name
+                : "Drop to import into Pictures"}
+            </span>
           </div>
         )}
         {!dialog && !focus && feedback}
@@ -1212,7 +1258,7 @@ function Gallery({
             <div className="photos-empty">
               <Icon name="image" size={44} />
               <h2>
-                {search || kinds.length
+                {search || filteredView
                   ? "No matching photos"
                   : deleted
                     ? "Nothing recently deleted"
@@ -1229,8 +1275,8 @@ function Gallery({
                               : "Start your library"}
               </h2>
               <p>
-                {kinds.length ? (
-                  <button onClick={() => toggleKind()}>
+                {filteredView ? (
+                  <button onClick={() => changeFilter([])}>
                     Clear type filter
                   </button>
                 ) : search ? (
@@ -1246,7 +1292,7 @@ function Gallery({
                 ) : favorites ? (
                   "Use the heart on a photo to save it here."
                 ) : writable ? (
-                  "Drop photos here or import from your share. Originals are organized by year, month and day."
+                  "Drop photos or videos here to import them automatically."
                 ) : (
                   "No photos to display."
                 )}

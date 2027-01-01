@@ -61,9 +61,60 @@ pub async fn settings(
             if allowed(&src) && (&src==key || user.can_share(&src)) {sources.push(json!({"root":src,"path":path}));}
         }
     }
-    Ok(Json(
-        json!({"mode":mode,"root":root,"sources":sources,"admin":user.is_admin,"configured":if user.is_admin{policy}else{None}}),
-    ))
+    let hidden =
+        sqlx::query_scalar::<_, String>("SELECT hidden_picture_kinds FROM users WHERE id=$1")
+            .bind(&user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(internal)?
+            .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+            .unwrap_or_default();
+    Ok(Json(json!({
+        "mode":mode, "root":root, "sources":sources, "admin":user.is_admin,
+        "configured":if user.is_admin{policy}else{None}, "hiddenKinds":hidden
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureFilter {
+    hidden_kinds: Vec<String>,
+}
+
+pub async fn save_filter(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(root): Path<String>,
+    Json(filter): Json<PictureFilter>,
+) -> Result<Status, Status> {
+    catalogue(&state.pool, &user.user_id, &root).await?;
+    if !crate::fs::roots::visible_roots(&state.config, &user)
+        .iter()
+        .any(|r| r.key == root && r.caps.read)
+    {
+        return Err(Status::FORBIDDEN);
+    }
+    // Store exclusions so new media types remain visible after upgrades.
+    const KINDS: [&str; 6] = ["camera", "screenshot", "generated", "raw", "video", "other"];
+    let hidden = filter.hidden_kinds;
+    if hidden.len() >= KINDS.len()
+        || hidden
+            .iter()
+            .enumerate()
+            .any(|(i, k)| !KINDS.contains(&k.as_str()) || hidden[..i].contains(k))
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    let result = sqlx::query("UPDATE users SET hidden_picture_kinds=$1 WHERE id=$2")
+        .bind(serde_json::to_string(&hidden).map_err(internal)?)
+        .bind(&user.user_id)
+        .execute(&state.pool)
+        .await
+        .map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(Status::NOT_FOUND);
+    }
+    Ok(Status::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

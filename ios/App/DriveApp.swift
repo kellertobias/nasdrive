@@ -118,6 +118,7 @@ struct SignIn: View {
     @Published var photoRoot = ""
     @Published var photoMode = "legacy"
     @Published var photoAdmin = false
+    @Published private(set) var defaultHiddenKinds = Set<PictureKind>()
     @Published var autoBackup = false
     @Published var includeMovies = false
     @Published var photoTask: Task<Void, Never>?
@@ -208,6 +209,8 @@ struct SignIn: View {
         pinned =
             (try? JSONDecoder().decode([Entry].self, from: defaults.data(forKey: key + ".pins") ?? Data()))
             ?? []
+        defaultHiddenKinds = Set((defaults.stringArray(forKey: key + ".hiddenKinds") ?? [])
+            .compactMap(PictureKind.init(rawValue:)))
         photoMode = defaults.string(forKey: key + ".mode") ?? "legacy"
         photoRoot = defaults.string(forKey: key + ".photos") ?? ""
         includeMovies = defaults.bool(forKey: key + ".movies")
@@ -241,7 +244,7 @@ struct SignIn: View {
                 try FileManager.default.removeItem(at: folder)
             }
             try Account.clear()
-            for suffix in [".pins", ".photos", ".mode", ".auto", ".sync", ".movies"] {
+            for suffix in [".pins", ".photos", ".mode", ".auto", ".sync", ".movies", ".hiddenKinds"] {
                 defaults.removeObject(forKey: key + suffix)
             }
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID)
@@ -251,6 +254,7 @@ struct SignIn: View {
             library = Catalogue()
             photoRoot = ""
             photoAdmin = false
+            defaultHiddenKinds = []
             photoMode = "legacy"
             autoBackup = false
             includeMovies = false
@@ -303,6 +307,7 @@ struct SignIn: View {
             let settings = try await drive.send(["api", "photos"]).0
             let policy = try JSONDecoder().decode(PhotoSettings.self, from: settings)
             photoAdmin = policy.admin == true
+            setDefaultFilter(Set((policy.hiddenKinds ?? []).compactMap(PictureKind.init(rawValue:))))
             let mode = policy.mode ?? "legacy"
             let remote = policy.root ?? ""
             let changed = mode != photoMode || remote != photoRoot
@@ -376,6 +381,23 @@ struct SignIn: View {
                 applyRoot(root)
                 try await reloadPhotos()
             } catch { self.error = error.localizedDescription }
+        }
+    }
+    private func setDefaultFilter(_ hidden: Set<PictureKind>) {
+        defaultHiddenKinds = hidden
+        defaults.set(hidden.map(\.rawValue), forKey: key + ".hiddenKinds")
+    }
+    func saveDefaultFilter(_ hidden: Set<PictureKind>) async -> Bool {
+        guard let drive, !photoRoot.isEmpty, !syncing, !importing, !updatingPhotos else { return false }
+        updatingPhotos = true
+        defer { updatingPhotos = false }
+        do {
+            try await drive.savePictureFilter(hidden, root: photoRoot)
+            setDefaultFilter(hidden)
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
         }
     }
     func setMovies(_ enabled: Bool) {

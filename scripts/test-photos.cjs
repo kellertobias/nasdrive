@@ -32,9 +32,90 @@ async function run() {
     await page.getByRole("button",{name:"Apply to server"}).click();
     await page.getByRole("button",{name:"Apply to server"}).waitFor({state:"detached"});
     if(process.env.DRIVE_SCREENSHOT)await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".settings.png"});
-    await page.goto(url + "/photos");
     const button = (name) => page.getByRole("button", { name, exact: true });
     const modal = page.getByRole("dialog");
+    const gallery = page.locator(".photos-layout main");
+    const library = url + "/api/photos/Photos";
+    const original = (await (await page.request.get(library)).json()).photos[0];
+    const change = async (action, path) => {
+      const result = await page.request.post(library, {
+        headers: { "X-NasFiles-Request": "1" },
+        data: { action, path },
+      });
+      assert.equal(result.status(), 204);
+    };
+    // Empty and populated drop targets, using a real file and the disposable server.
+    await change("trash", original.path);
+    await page.goto(url + "/photos");
+    await page.getByText("Start your library").waitFor();
+    assert.ok(await button("Import").evaluate((el) => el.classList.contains("primary")));
+    const shot = "Screenshot 2026-03-24 at 12.30.00.png";
+    const drop = async (size = 32) => {
+      const transfer = await page.evaluateHandle(async ({name,size}) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve));
+        const dt = new DataTransfer();
+        dt.items.add(new File([blob], name, { type: "image/png" }));
+        return dt;
+      }, { name: shot, size });
+      await gallery.dispatchEvent("dragover", { dataTransfer: transfer });
+      await page.getByText("Drop to import into Pictures").waitFor();
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => r.url().startsWith(library + "/import?")),
+        gallery.dispatchEvent("drop", { dataTransfer: transfer }),
+      ]);
+      await transfer.dispose();
+      assert.ok(response.ok());
+      await button("Import").waitFor();
+      await page.locator(".photos-layout main:not(.drag)").waitFor();
+      return response.json();
+    };
+    const uploaded = await drop();
+    assert.equal(uploaded.duplicate, false);
+    await button("Open " + shot).waitFor();
+    assert.ok(await button("Import").evaluate((el) => !el.classList.contains("primary")));
+    assert.equal((await drop()).duplicate, true);
+    await page.getByText(/1 already in the library/).waitFor();
+    const filter = button("Filter by type");
+    const types = page.getByRole("group", { name: "Picture types" });
+    const screenshots = types.getByRole("checkbox", { name: "Screenshots" });
+    await filter.click();
+    await screenshots.uncheck();
+    await page.getByText("No matching photos").waitFor();
+    await button("Save as default").click();
+    await button("Default saved").waitFor();
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".filter.png"});
+    await page.keyboard.press("Escape");
+    await types.waitFor({state:"hidden"});
+    await page.reload();
+    await page.getByText("No matching photos").waitFor();
+    await filter.click();
+    assert.equal(await screenshots.isChecked(), false);
+    await button("All types").click();
+    await button("Open " + shot).waitFor();
+    await button("Use default").click();
+    await page.getByText("No matching photos").waitFor();
+    await page.keyboard.press("Escape");
+    await change("forget", uploaded.path);
+    await page.reload();
+    await page.getByText("Start your library").waitFor();
+    const filteredUpload = await drop(33);
+    assert.equal(filteredUpload.duplicate, false);
+    await button("Show all types").click();
+    await button("Open " + shot).waitFor();
+    await filter.click();
+    assert.equal(await screenshots.isChecked(), true);
+    await button("Save as default").click();
+    await button("Default saved").waitFor();
+    await page.getByRole("heading",{name:"Pictures",exact:true}).click();
+    await types.waitFor({state:"hidden"});
+    await change("forget", filteredUpload.path);
+    await change("restore", original.path);
+    await page.reload();
+    await page.locator(".photos-tile").waitFor();
+    console.log("Drop import and saved picture filters passed");
     await page.getByText("Personal", { exact: true }).first().waitFor();
     assert.ok(
       await page
@@ -65,15 +146,17 @@ async function run() {
       () => document.querySelector(".photos-tile img")?.naturalWidth > 0,
     );
     await button("Filter by type").click();
-    const types=page.getByRole("group",{name:"Picture types"});
-    await types.getByText("RAW",{exact:true}).click();
+    await screenshots.uncheck();
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".save.png"});
+    await button("Only RAW").click();
     await page.getByText("No matching photos").waitFor();
     assert.equal(await tile.count(),0);
-    await types.getByText("Screenshots",{exact:true}).click();
-    assert.equal(await types.locator('[aria-pressed="true"]').count(),2);
-    await types.getByText("All types").click();
+    await screenshots.check();
+    assert.equal(await types.locator("input:checked").count(),2);
+    await button("All types").click();
     await tile.waitFor();
-    await button("Filter by type").click();
+    await filter.click();
     await button("Share album").click();
     const [post]=await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/api/shares")),button("Create Link").click()]);
     assert.ok(post.ok());
@@ -116,6 +199,12 @@ async function run() {
     await button("Save").click();
     await page.getByRole("heading", { name: "Summer" }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
+    await filter.click();
+    const rect = await modal.boundingBox();
+    assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 390 && rect.y + rect.height <= 844);
+    if(process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".mobile-filter.png"});
+    await page.keyboard.press("Escape");
     await page.getByRole("searchbox", { name: "Search photos" }).fill("family");
     await tile.waitFor();
     assert.equal(

@@ -60,6 +60,11 @@ extension DriveTests {
             let client = Drive(account: account)
             let roots = try await client.list([])
             XCTAssertEqual(roots.first?.id, "Photos")
+            try await client.savePictureFilter([.screenshot], root: "Photos")
+            let preferences = try await client.send(["api", "photos"]).0
+            let settings = try JSONDecoder().decode(PhotoSettings.self, from: preferences)
+            XCTAssertEqual(settings.hiddenKinds, ["screenshot"])
+            try await client.savePictureFilter([], root: "Photos")
             let data = UIGraphicsImageRenderer(size: CGSize(width: 50, height: 50)).pngData { _ in }
             let date = Date()
             try await client.photoChange(

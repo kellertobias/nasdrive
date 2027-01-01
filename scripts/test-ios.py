@@ -97,9 +97,16 @@ def smoke(directory):
         for action in [dict(action="register", path=path), dict(action="tags", path=path, tags="travel"),
                        dict(action="album", name="Trip"), dict(action="add", name="Trip", path=path)]:
             request("POST", route, action, device, 204)
+        filter_url = route + "/filter"
+        request("PUT", filter_url, {"hiddenKinds": ["screenshot"]}, device, 204)
         server.terminate()
         server.wait()
         server = start()
+        def hidden(actor):
+            return json.loads(request("GET", "/api/photos", cookie=actor)[0])["hiddenKinds"]
+        assert hidden(device) == ["screenshot"]
+        request("PUT", filter_url, {"hiddenKinds": []}, device, 204)
+        assert not hidden(device)
         library = json.loads(request("GET", route, cookie=device)[0])
         assert json.loads(request("GET", "/api/photos", cookie=device)[0])["root"] == "Photos"
         assert library["photos"][0]["tags"] == "travel"
@@ -250,6 +257,14 @@ def smoke(directory):
         request("POST",route+"/import",data,outside,403)
         request("POST",route+"/import?source_root=unknown&source=arrival.png",None,device,403)
         request("POST",route+"/import?backup_mode=personal",data,device,409)
+        assert json.loads(request("GET",route,cookie=reader_cookie)[0])["photos"]==catalogue()["photos"]
+        # View preferences belong to the authenticated reader, never the shared owner.
+        request("PUT", filter_url, {"hiddenKinds": ["other", "screenshot"]}, reader_cookie, 204)
+        assert hidden(reader_cookie) == ["other", "screenshot"] and not hidden(device)
+        for bad in [["bogus"], ["raw", "raw"], ["camera","screenshot","generated","raw","video","other"]]:
+            request("PUT", filter_url, {"hiddenKinds": bad}, reader_cookie, 400)
+        request("PUT", filter_url, {"hiddenKinds": []}, outside, 403)
+        assert hidden(reader_cookie) == ["other", "screenshot"]
         assert json.loads(request("GET",route,cookie=reader_cookie)[0])["photos"]==catalogue()["photos"]
         request("POST",route,dict(action="album",name="Private"),reader_cookie,403)
         request("GET","/api/photos/~",cookie=device,expected=403)

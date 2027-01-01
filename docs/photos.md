@@ -4,7 +4,7 @@
 
 1. Open **Settings → Pictures** to set the upload device name. Administrators can select a server-wide mode here.
 2. Choose a shared library, personal libraries or off. Upgraded installations keep previous per-account choices until an administrator selects a mode. Open **Pictures** below **Personal** on the web or in the app.
-3. Create an album with **+** and open it. Drop pictures onto the gallery or choose **Import**. Importing while an album is open adds the pictures to that album. Use **From share** on the web or **Import from share** on iOS to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. There is no background share scan.
+3. Create an album with **+** and open it. Drop photos or videos anywhere in the main gallery to start importing immediately, or choose **Import**. The gallery shows progress and a **Stop** button. Importing while an album is open adds the pictures to that album. Use **From share** on the web or **Import from share** on iOS to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. There is no background share scan.
 4. Select pictures to add them to another album, set favorites or edit comma-separated tags. Select a single member to set an album cover. Search by date, original filename or tag. Removing a member or deleting an album preserves originals and other albums.
 5. On each Apple device, optionally enable **Back up photos** in Settings. Choose whether to include videos and Live Photo motion. Allow access only to items you want to upload. Existing accessible items are included. Reopen the app to resume a large backup if iOS limits background time.
 
@@ -12,7 +12,9 @@ Backup is one-way. Apple Photos edits, deletions and Apple album membership do n
 
 ## Browse and edit
 
-Choose **Filter by type** in Pictures to include one or more categories. **All types** clears the filter. Search, albums, favorites and the map use the filtered results. Sharing an album still shares all its members.
+Open **Filter by type** beside **Import** and uncheck the categories you want to hide. To leave screenshots out every time you open Pictures, uncheck **Screenshots** and choose **Save as default**. The server saves your choice for your account across the web, iPhone and iPad. Other readers keep their own defaults.
+
+**All types** shows everything temporarily. **Use default** restores your saved choices. To remove the saved filter, select **All types** and then **Save as default**. Search, albums, favorites and the map use the filtered results. Hidden items still import and back up normally. Sharing an album shares all its members, including hidden types.
 
 - **Camera photos** have camera model, lens or exposure metadata. These can include HEIC, JPEG and TIFF.
 - **Screenshots** use the Apple Photos screenshot flag when available, embedded screenshot markers and common macOS screenshot filenames.
@@ -42,7 +44,7 @@ For a native server build, put ExifTool and Python 3.11+ on the service PATH. In
 
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 through 017. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 018. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.

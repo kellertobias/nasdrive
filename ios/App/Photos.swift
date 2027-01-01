@@ -7,6 +7,7 @@ struct PhotoSettings: Decodable {
     let root: String?
     let mode: String?
     let admin: Bool?
+    let hiddenKinds: [String]?
 }
 private extension String {
     var pictureDate: String { hasPrefix("Pictures/") ? String(dropFirst(9)) : self }
@@ -169,6 +170,13 @@ extension Drive {
             try? cache(small, at: thumb(root, path))
         }
         return path
+    }
+    func savePictureFilter(_ hidden: Set<PictureKind>, root: String) async throws {
+        var req = try request(["api", "photos", root, "filter"], "PUT")
+        req.httpBody = try JSONEncoder().encode(["hiddenKinds": hidden.map(\.rawValue).sorted()])
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await Self.transport.data(for: req)
+        _ = try Self.check(response)
     }
     func photoChange(root: String, fields: [String: String]) async throws {
         var req = try request(["api", "photos", root], "POST")
@@ -349,7 +357,8 @@ struct PhotosView: View {
         _section = State(initialValue: initial)
         startAlbum = createAlbum
     }
-    @State private var kinds: Set<PictureKind> = []
+    @State private var filterOverride: Set<PictureKind>?
+    private var hiddenKinds: Set<PictureKind> { filterOverride ?? model.defaultHiddenKinds }
     @State private var filter = ""
     @State private var focused = ""
     @State private var preview: URL?
@@ -387,7 +396,7 @@ struct PhotosView: View {
             ? Dictionary(grouping: source, by: { $0.visual ?? $0.checksum ?? $0.id }).mapValues { $0.count }
             : [:]
         return source.filter { pic in
-            if !kinds.isEmpty && !kinds.contains(pic.pictureKind) { return false }
+            if hiddenKinds.contains(pic.pictureKind) { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
             if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
@@ -712,7 +721,7 @@ struct PhotosView: View {
                 Text("Use + next to Albums to create an album.").foregroundStyle(.secondary)
             }
         }
-        if ([.people, .map, .duplicates].contains(section) || !kinds.isEmpty) && writable {
+        if ([.people, .map, .duplicates].contains(section) || !hiddenKinds.isEmpty) && writable {
             let pending = model.library.photos.filter {
                 $0.indexed != true || (model.library.faceDetection == true && $0.scanned != true)
             }
@@ -760,16 +769,30 @@ struct PhotosView: View {
     }
     private var typeFilter: some View {
         Menu {
-            Button("All types") { kinds.removeAll() }
+            Button("All types") { filterOverride = [] }
             ForEach(PictureKind.allCases, id: \.self) { kind in
                 Toggle(kind.title, isOn: Binding(
-                    get: { kinds.contains(kind) },
+                    get: { !hiddenKinds.contains(kind) },
                     set: { enabled in
-                        if enabled { kinds.insert(kind) } else { kinds.remove(kind) }
+                        var hidden = hiddenKinds
+                        if enabled { hidden.remove(kind) } else { hidden.insert(kind) }
+                        filterOverride = hidden
                     }))
+                    .disabled(!hiddenKinds.contains(kind) && hiddenKinds.count == PictureKind.allCases.count - 1)
             }
+            Divider()
+            Button("Use default") { filterOverride = nil }
+                .disabled(hiddenKinds == model.defaultHiddenKinds)
+            Button("Save as default", systemImage: "checkmark.circle") {
+                let choice = hiddenKinds
+                Task {
+                    if await model.saveDefaultFilter(choice), hiddenKinds == choice {
+                        filterOverride = nil
+                    }
+                }
+            }.disabled(busy || hiddenKinds == model.defaultHiddenKinds)
         } label: {
-            Label("Filter by type", systemImage: kinds.isEmpty
+            Label("Filter by type", systemImage: hiddenKinds.isEmpty
                 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }.menuActionDismissBehavior(.disabled)
     }
@@ -795,8 +818,8 @@ struct PhotosView: View {
                     if model.syncing && model.autoBackup { Button("Stop") { model.stop() } }
                 }.padding()
             }
-            if items.isEmpty && !kinds.isEmpty && showsTypes {
-                Button("No matching items · Clear type filter") { kinds.removeAll() }.padding()
+            if items.isEmpty && !hiddenKinds.isEmpty && showsTypes {
+                Button("No matching items · Clear type filter") { filterOverride = [] }.padding()
             } else if items.isEmpty && section != .albums && section != .people {
                 ContentUnavailableView(
                     "No items", systemImage: "photo",
@@ -832,7 +855,7 @@ struct PhotosView: View {
         }
         .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
         .dropDestination(for: Data.self) { items, _ in
-            guard writable, !busy else { return false }
+            guard writable, !busy, section != .deleted, !items.isEmpty else { return false }
             let target = album
             model.importPhotos(items.count) { drive, root, index in
                 try await drive.ingest(items[index], root: root, date: Date(), album: target)
@@ -842,7 +865,6 @@ struct PhotosView: View {
         .refreshable { await model.sync() }
         .searchable(text: $filter, prompt: "Names, tags or dates")
         .toolbar {
-            if showsTypes { typeFilter }
             if current != nil && canShare {
                 Button("Share album",systemImage:"square.and.arrow.up") { sharing=LinkTarget(path:album,album:true) }
             }
@@ -851,6 +873,9 @@ struct PhotosView: View {
                     selecting.toggle()
                     selected = []
                 }.disabled(busy)
+            }
+            if showsTypes { typeFilter }
+            if writable {
                 if selecting {
                     Menu("\(selected.count) selected") { actions(Array(selected)) }.disabled(
                         selected.isEmpty || busy)
@@ -883,7 +908,7 @@ struct PhotosView: View {
             }
         }
     }
-    var body: some View {
+    private var pictureNavigation: some View {
         Group {
             if model.photoRoot.isEmpty {
                 ContentUnavailableView {
@@ -921,12 +946,22 @@ struct PhotosView: View {
         ) {
             detail
         }
-        .onChange(of: model.photoRoot) { _, _ in show() }
-        .onChange(of: kinds) { _, _ in selected = []; focused = "" }
+        .onChange(of: model.photoRoot) { _, _ in
+            filterOverride = nil
+            show()
+        }
+        .onChange(of: model.key) { _, _ in filterOverride = nil }
+        .onChange(of: hiddenKinds) { _, _ in
+            selected = []
+            focused = ""
+        }
         .onChange(of: filter) { _, _ in selected = [] }
         .onChange(of: model.library.albums.map(\.name)) { _, names in
             if !album.isEmpty && !names.contains(album) { show() }
         }
+    }
+    var body: some View {
+        pictureNavigation
         .photosPicker(
             isPresented: $picking, selection: $selection, matching: .any(of: [.images, .videos]),
             preferredItemEncoding: .current

@@ -140,7 +140,7 @@ async fn guard(user: &str, root: &str) -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 mod policy;
-pub use policy::{select, settings, source};
+pub use policy::{save_filter, select, settings, source};
 mod sharing;
 pub use sharing::{album_file, album_files, album_listing, check_album};
 

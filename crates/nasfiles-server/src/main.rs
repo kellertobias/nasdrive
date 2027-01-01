@@ -164,6 +164,10 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/photos/{root}/sources", post(api::photos::source))
         .route(
+            "/photos/{root}/filter",
+            axum::routing::put(api::photos::save_filter),
+        )
+        .route(
             "/photos/{root}/import",
             post(api::photos::import).layer(upload_body_limit),
         )

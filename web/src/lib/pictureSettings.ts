@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../api/client";
+import type { MediaKind } from "./photos";
 export type Source = { root: string; path: string };
 export type Settings = {
   root: string | null;
@@ -7,6 +8,7 @@ export type Settings = {
   admin: boolean;
   configured: string | null;
   sources: Source[];
+  hiddenKinds?: MediaKind[];
 };
 export function usePictureSettings(enabled = true) {
   return useQuery({
