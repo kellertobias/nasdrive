@@ -13,6 +13,14 @@ pub enum ThumbnailKind {
     Raw,
 }
 
+pub(crate) fn raw_type(ext: &str) -> Option<&'static str> {
+    [
+        "arw", "dng", "cr2", "cr3", "nef", "nrw", "raf", "rw2", "orf", "pef", "srw",
+    ]
+    .into_iter()
+    .find(|raw| raw.eq_ignore_ascii_case(ext))
+}
+
 impl ThumbnailKind {
     pub fn as_key(self) -> &'static str {
         match self {
@@ -48,7 +56,7 @@ impl ThumbnailKind {
         match ext {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tiff" | "tif" => Some(Self::Image),
             "heic" | "heif" | "avif" => Some(Self::Heif),
-            "arw" | "dng" => Some(Self::Raw),
+            ext if raw_type(ext).is_some() => Some(Self::Raw),
             "svg" => Some(Self::Svg),
             "mp4" | "mkv" | "avi" | "mov" | "webm" | "m4v" | "wmv" | "flv" => Some(Self::Video),
             "mp3" | "ogg" | "flac" | "aac" | "wav" | "m4a" | "wma" | "m4b" => Some(Self::Audio),

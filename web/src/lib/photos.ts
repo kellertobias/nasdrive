@@ -3,7 +3,17 @@ export interface Face {
   name: string;
   bounds: number[];
 }
+export const mediaKinds = {
+  camera: "Camera photos",
+  screenshot: "Screenshots",
+  generated: "Generated & exported",
+  raw: "RAW",
+  video: "Videos",
+  other: "Other",
+};
+export type MediaKind = keyof typeof mediaKinds;
 export interface Photo {
+  kind?: MediaKind;
   device: string;
   exif: Record<string, string | number>;
   checksum: string;

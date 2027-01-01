@@ -9,7 +9,7 @@ pub(super) fn available(state: &AppState) -> bool {
     !state.config.no_server_side_execution && std::env::var_os("NASDRIVE_FACE_MODELS").is_some()
 }
 
-async fn metadata(file: &FsPath) -> Value {
+pub(super) async fn metadata(file: &FsPath) -> Value {
     // Whitelist scalar tags. Do not copy comments, binary previews or serial numbers.
     let output = timeout(
         Duration::from_secs(8),
@@ -19,7 +19,12 @@ async fn metadata(file: &FsPath) -> Value {
                 "",
                 "-j",
                 "-n",
-                "-fast2",
+                "-Software",
+                "-CreatorTool",
+                "-DigitalSourceType",
+                "-UserComment",
+                "-Description",
+                "-ImageDescription",
                 "-Make",
                 "-Model",
                 "-LensModel",
@@ -49,6 +54,14 @@ async fn metadata(file: &FsPath) -> Value {
         && let Some(Value::Object(mut tags)) = rows.pop()
     {
         tags.remove("SourceFile");
+        // Keep only a screenshot marker, never the free-form text itself.
+        for key in ["UserComment", "Description", "ImageDescription"] {
+            if let Some(Value::String(s)) = tags.remove(key)
+                && s.trim().eq_ignore_ascii_case("screenshot")
+            {
+                tags.insert("Screenshot".into(), json!(1));
+            }
+        }
         tags.retain(|_, v| v.is_number() || v.as_str().is_some_and(|s| s.len() <= 256));
         return Value::Object(tags);
     }
@@ -175,26 +188,32 @@ pub(super) async fn inspect(
     file: &FsPath,
     scan: bool,
 ) -> Result<bool, Status> {
-    let Some(cache) = &state.thumb_cache else {
-        return Err(Status::NOT_IMPLEMENTED);
-    };
     let _permit = LIMIT.acquire().await.map_err(internal)?;
-    let mut tags = metadata(file).await;
-    let thumb = cache
-        .get_or_generate(
-            ThumbnailRequest {
-                source_path: file,
-                root_kind: if root == "~" { "home" } else { "common" },
-                root_key: root,
-                relative_path: path,
-                width: 480,
-                requested_format: Some(ThumbFormat::Jpeg),
-            },
-            &state.config,
-        )
-        .await
-        .ok()
-        .flatten();
+    let mut tags = if state.config.no_server_side_execution {
+        json!({})
+    } else {
+        metadata(file).await
+    };
+    tags["_types"] = json!(1);
+    let thumb = if let Some(cache) = &state.thumb_cache {
+        cache
+            .get_or_generate(
+                ThumbnailRequest {
+                    source_path: file,
+                    root_kind: if root == "~" { "home" } else { "common" },
+                    root_key: root,
+                    relative_path: path,
+                    width: 480,
+                    requested_format: Some(ThumbFormat::Jpeg),
+                },
+                &state.config,
+            )
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let video = path.ends_with(".mp4") || path.ends_with(".mov");
     if let Some(t) = &thumb
         && !video

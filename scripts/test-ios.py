@@ -194,6 +194,7 @@ def smoke(directory):
                     assert next(p for p in catalogue()["photos"] if p["path"] == key)["captured"] == "2020-03-21T17:20:00"
                 if original == picture:
                     entry=next(p for p in catalogue()["photos"] if p["path"] == key)
+                    assert entry["kind"]=="camera",entry
                     assert entry["device"]=="Test phone"
                     assert entry["exif"]["GPSLatitude"]==51.2 and entry["exif"]["Model"]=="Test camera",entry
                     assert "SourceFile" not in entry["exif"]
@@ -201,6 +202,23 @@ def smoke(directory):
                 assert thumb.startswith(bytes.fromhex("ffd8"))
                 print("Photo import", original.name, key[:10], len(thumb), "thumbnail bytes")
                 change("forget",path=key)
+            for marker,kind in [("-UserComment=Screenshot","screenshot"),("-Software=Adobe Photoshop","generated")]:
+                sample_file=directory/(kind+".jpg")
+                subprocess.run(["exiftool","-o",str(sample_file),marker,str(picture)],check=True)
+                payload=sample_file.read_bytes()
+                entry_path=json.loads(request("POST",route+"/import?name=IMG_1234.JPG",payload,device)[0])["path"]
+                entry=next(p for p in catalogue()["photos"] if p["path"]==entry_path)
+                assert entry["kind"]==kind and "UserComment" not in entry["exif"],entry
+                change("forget",path=entry_path)
+            request("POST",route+"/import?name=invalid.NEF",data,device,415)
+            # Exercise RAW container detection with a tiny synthetic DNG.
+            raw=directory/"container.tif"
+            subprocess.run(["magick","-size","12x12","xc:red",str(raw)],check=True)
+            subprocess.run(["exiftool","-overwrite_original","-DNGVersion=1.4.0.0",str(raw)],check=True)
+            raw_path=json.loads(request("POST",route+"/import?name=photo.DNG",raw.read_bytes(),device)[0])["path"]
+            assert raw_path.endswith(".dng")
+            assert next(p for p in catalogue()["photos"] if p["path"]==raw_path)["kind"]=="raw"
+            change("forget",path=raw_path)
             assert len(catalogue()["photos"])==1
         if sample := os.environ.get("DRIVE_FACE_TEST"):
             composite=directory/"faces.jpg"

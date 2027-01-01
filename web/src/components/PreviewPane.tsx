@@ -438,7 +438,7 @@ function imagePreviewSource(
   if (!entry.has_thumbnail) return null;
 
   const ext = entry.name.split(".").pop()?.toLowerCase();
-  if (ext === "arw") {
+  if (ext && /^(arw|dng|cr2|cr3|nef|nrw|raf|rw2|orf|pef|srw)$/.test(ext)) {
     return {
       width: 1080,
       format: "jpeg",

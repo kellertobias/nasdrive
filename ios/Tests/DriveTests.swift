@@ -65,7 +65,7 @@ extension DriveTests {
             try await client.photoChange(
                 root: "Photos", fields: ["action": "album", "name": "Travel + family"])
             let imported = try await client.ingest(
-                data, root: "Photos", date: date, album: "Travel + family", name: "Sunny.png")
+                data, root: "Photos", date: date, album: "Travel + family", name: "Sunny.png", screenshot: true)
             let repeated = try await client.ingest(data, root: "Photos", date: date.addingTimeInterval(-172800))
             XCTAssertEqual(imported, repeated)
             try await client.photoChange(
@@ -86,6 +86,7 @@ extension DriveTests {
             XCTAssertTrue(photo.favorite)
             XCTAssertEqual(photo.tags, "Italy, Day")
             XCTAssertEqual(photo.name, "Sunny.png")
+            XCTAssertEqual(photo.pictureKind, .screenshot)
             XCTAssertFalse(try XCTUnwrap(photo.device).isEmpty)
             try await client.photoChange(root: "Photos", fields: ["action": "trash", "path": imported])
             let trash = try await JSONDecoder().decode(

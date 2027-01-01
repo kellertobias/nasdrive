@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import api from "../api/client";
-import { locationOf, movie, title, type Face, type Photo } from "../lib/photos";
+import { locationOf, mediaKinds, movie, title, type Face, type Photo } from "../lib/photos";
 import { Icon } from "./Icon";
 const PictureMap = lazy(() => import("./PictureMap"));
 
@@ -340,6 +340,7 @@ export function PictureViewer({
             {photo.captured?.replace("T", " ") ||
               photo.path.replace(/^Pictures\//, "").slice(0, 10)}
           </p>
+          {photo.kind && <p>Type · {mediaKinds[photo.kind]}</p>}
           <p>Uploaded from {photo.device || "an unknown device"}</p>
           {photo.tags && <p>{photo.tags}</p>}
           <h3>Location</h3>

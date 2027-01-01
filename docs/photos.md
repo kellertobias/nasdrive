@@ -12,6 +12,16 @@ Backup is one-way. Apple Photos edits, deletions and Apple album membership do n
 
 ## Browse and edit
 
+Choose **Filter by type** in Pictures to include one or more categories. **All types** clears the filter. Search, albums, favorites and the map use the filtered results. Sharing an album still shares all its members.
+
+- **Camera photos** have camera model, lens or exposure metadata. These can include HEIC, JPEG and TIFF.
+- **Screenshots** use the Apple Photos screenshot flag when available, embedded screenshot markers and common macOS screenshot filenames.
+- **Generated & exported** includes recognized editor and generator tags, such as Photoshop, and NASDrive edited copies. An editor can preserve camera metadata, so its export marker takes priority over camera tags.
+- **RAW** includes DNG (including Apple ProRAW), ARW, CR2, CR3, NEF, NRW, RAF, RW2, ORF, PEF and SRW. Use ExifTool for container detection and LibRaw for supported previews.
+- **Videos** and **Other** keep movies and unclassified images accessible. Removed metadata or changed filenames can lead to missing or incorrect matches.
+
+For older imports, use **Analyze existing items** to read the new tags. This reads originals on demand. Filtering itself uses only the catalogue.
+
 Open **Pictures** for a continuous feed of photos and videos organized by month. Single-click on desktop to select items. Double-click to open the viewer. On a touch device, tap to open. Use the arrow keys or swipe on iOS to move between items.
 
 The viewer shows capture time, the uploading device label, available EXIF fields, people and location. The upload label defaults to the platform and browser or app. Customize it under **Upload device** before importing. Imports from another folder are labeled **NAS share**. Existing uploads with no label remain unknown.
@@ -32,7 +42,7 @@ For a native server build, put ExifTool and Python 3.11+ on the service PATH. In
 
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 through 016. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 017. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.

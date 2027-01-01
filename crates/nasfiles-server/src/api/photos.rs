@@ -49,23 +49,22 @@ fn filename(path: &str) -> Result<&str, Status> {
         .is_err()
         || hash.len() != 64
         || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-        || !matches!(
-            ext,
-            "jpg"
-                | "jpeg"
-                | "heic"
-                | "heif"
-                | "png"
-                | "webp"
-                | "gif"
-                | "tiff"
-                | "dng"
-                | "avif"
-                | "bmp"
-                | "mov"
-                | "mp4"
-                | "arw"
-        )
+        || (kind::raw_type(ext).is_none()
+            && !matches!(
+                ext,
+                "jpg"
+                    | "jpeg"
+                    | "heic"
+                    | "heif"
+                    | "png"
+                    | "webp"
+                    | "gif"
+                    | "tiff"
+                    | "avif"
+                    | "bmp"
+                    | "mov"
+                    | "mp4"
+            ))
     {
         return Err(Status::BAD_REQUEST);
     }
@@ -125,6 +124,7 @@ async fn album_is_private_and_unlink_preserves_original() {
 
 mod analysis;
 mod ingest;
+mod kind;
 pub use ingest::import;
 use nasfiles_core::models::AuthUser;
 use std::io::ErrorKind;
@@ -262,8 +262,8 @@ pub async fn list(
     let base = resolve_root(&state.config, &user, &root, RequiredCap::Read)
         .map_err(|_| Status::FORBIDDEN)?;
     let _guard = guard(owner, &root).await;
-    let rows=sqlx::query_as::<_,(String,String,String,String,i64,String,String,i64,i64,String)>(
-        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum
+    let rows=sqlx::query_as::<_,(String,String,String,String,i64,String,String,i64,i64,String,i64)>(
+        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum,screenshot
          FROM photo_library WHERE owner_id=$1 AND root_key=$2
          ORDER BY path DESC,captured DESC,path DESC",
     ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?;
@@ -277,13 +277,31 @@ pub async fn list(
     let mut live = std::collections::HashSet::new();
     let mut photos = vec![];
     let mut deleted = vec![];
-    for (path, tags, name, captured, favorite, device, metadata, removed, scan, checksum) in rows {
+    for (
+        path,
+        tags,
+        name,
+        captured,
+        favorite,
+        device,
+        metadata,
+        removed,
+        scan,
+        checksum,
+        screenshot,
+    ) in rows
+    {
         let mut exif: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
         let visual = exif.as_object_mut().and_then(|map| map.remove("visual"));
         let people = faces.remove(&path).unwrap_or_default();
-        let item = json!({"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
+        let indexed = exif
+            .as_object_mut()
+            .and_then(|map| map.remove("_types"))
+            .is_some();
+        let kind = kind::classify(&path, &name, &exif, screenshot != 0);
+        let item = json!({"kind":kind,"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
             "device":device,"exif":exif,"deletedAt":removed,"faces":people,"scanned":scan!=0,
-            "indexed":!metadata.is_empty(),"checksum":checksum,"visual":visual});
+            "indexed":indexed || state.config.no_server_side_execution,"checksum":checksum,"visual":visual});
         if removed == 0 {
             live.insert(path);
             photos.push(item)

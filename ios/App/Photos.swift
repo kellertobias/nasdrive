@@ -43,7 +43,25 @@ enum PictureSection: String, CaseIterable {
         }
     }
 }
+enum PictureKind: String, CaseIterable {
+    case camera, screenshot, generated, raw, video, other
+    var title: String {
+        switch self {
+        case .camera: "Camera photos"
+        case .screenshot: "Screenshots"
+        case .generated: "Generated & exported"
+        case .raw: "RAW"
+        case .video: "Videos"
+        case .other: "Other"
+        }
+    }
+}
+
 struct Picture: Decodable, Identifiable {
+    let kind: String?
+    var pictureKind: PictureKind {
+        kind.flatMap(PictureKind.init(rawValue:)) ?? (path.hasSuffix(".mov") || path.hasSuffix(".mp4") ? .video : .other)
+    }
     let exif: [String: TagValue]?
     let device: String?
     let faces: [PhotoFace]?
@@ -116,15 +134,15 @@ extension Drive {
         throw DriveError.invalid
     }
     @discardableResult func ingest(
-        _ data: Data, root: String, date: Date, album: String = "", name: String = ""
+        _ data: Data, root: String, date: Date, album: String = "", name: String = "", screenshot: Bool = false
     ) async throws -> String {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try data.write(to: temp)
         defer { try? FileManager.default.removeItem(at: temp) }
-        return try await ingestFile(temp, root: root, date: date, album: album, name: name)
+        return try await ingestFile(temp, root: root, date: date, album: album, name: name, screenshot: screenshot)
     }
     @discardableResult func ingestFile(
-        _ file: URL, root: String, date: Date, album: String = "", name: String = "", backupMode: String? = nil
+        _ file: URL, root: String, date: Date, album: String = "", name: String = "", backupMode: String? = nil, screenshot: Bool = false
     ) async throws -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -138,6 +156,7 @@ extension Drive {
         }
         if !album.isEmpty { params["album"] = album }
         params["backup_mode"] = backupMode
+        if screenshot { params["screenshot"] = "true" }
         var req = try request(["api", "photos", root, "import"], "POST", query: params)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await Self.transport.upload(for: req, fromFile: file)
@@ -234,7 +253,8 @@ extension Library {
                     guard self.drive?.account == drive.account, destination == photoRoot, mode == photoMode, autoBackup else {throw CancellationError()}
                     try await drive.ingestFile(
                         url, root: destination, date: asset.creationDate ?? Date(),
-                        name: resource.originalFilename, backupMode: mode)
+                        name: resource.originalFilename, backupMode: mode,
+                        screenshot: asset.mediaSubtypes.contains(.photoScreenshot))
                     try Data().write(to: marker)
                 } catch DriveError.status(let code) where [413, 415, 422].contains(code) {
                     failures += 1
@@ -329,6 +349,7 @@ struct PhotosView: View {
         _section = State(initialValue: initial)
         startAlbum = createAlbum
     }
+    @State private var kinds: Set<PictureKind> = []
     @State private var filter = ""
     @State private var focused = ""
     @State private var preview: URL?
@@ -366,6 +387,7 @@ struct PhotosView: View {
             ? Dictionary(grouping: source, by: { $0.visual ?? $0.checksum ?? $0.id }).mapValues { $0.count }
             : [:]
         return source.filter { pic in
+            if !kinds.isEmpty && !kinds.contains(pic.pictureKind) { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
             if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
@@ -414,7 +436,15 @@ struct PhotosView: View {
                 guard let data = try await item.loadTransferable(type: Data.self) else {
                     throw DriveError.invalid
                 }
-                try await drive.ingest(data, root: root, date: Date(), album: destination)
+                var screenshot = false
+                var name = ""
+                if let id = item.itemIdentifier,
+                    [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
+                    let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
+                    screenshot = asset.mediaSubtypes.contains(.photoScreenshot)
+                    name = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo })?.originalFilename ?? ""
+                }
+                try await drive.ingest(data, root: root, date: Date(), album: destination, name: name, screenshot: screenshot)
             }
         }
     }
@@ -682,7 +712,7 @@ struct PhotosView: View {
                 Text("Use + next to Albums to create an album.").foregroundStyle(.secondary)
             }
         }
-        if [.people, .map, .duplicates].contains(section) && writable {
+        if ([.people, .map, .duplicates].contains(section) || !kinds.isEmpty) && writable {
             let pending = model.library.photos.filter {
                 $0.indexed != true || (model.library.faceDetection == true && $0.scanned != true)
             }
@@ -725,6 +755,24 @@ struct PhotosView: View {
             }
         }
     }
+    private var showsTypes: Bool {
+        (section != .albums || !album.isEmpty) && (section != .people || !person.isEmpty)
+    }
+    private var typeFilter: some View {
+        Menu {
+            Button("All types") { kinds.removeAll() }
+            ForEach(PictureKind.allCases, id: \.self) { kind in
+                Toggle(kind.title, isOn: Binding(
+                    get: { kinds.contains(kind) },
+                    set: { enabled in
+                        if enabled { kinds.insert(kind) } else { kinds.remove(kind) }
+                    }))
+            }
+        } label: {
+            Label("Filter by type", systemImage: kinds.isEmpty
+                ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }.menuActionDismissBehavior(.disabled)
+    }
     private var gallery: some View {
         let items = pictures
         let groups = Dictionary(grouping: items) { item -> String in
@@ -747,7 +795,9 @@ struct PhotosView: View {
                     if model.syncing && model.autoBackup { Button("Stop") { model.stop() } }
                 }.padding()
             }
-            if items.isEmpty && section != .albums && section != .people {
+            if items.isEmpty && !kinds.isEmpty && showsTypes {
+                Button("No matching items · Clear type filter") { kinds.removeAll() }.padding()
+            } else if items.isEmpty && section != .albums && section != .people {
                 ContentUnavailableView(
                     "No items", systemImage: "photo",
                     description: Text(
@@ -792,6 +842,7 @@ struct PhotosView: View {
         .refreshable { await model.sync() }
         .searchable(text: $filter, prompt: "Names, tags or dates")
         .toolbar {
+            if showsTypes { typeFilter }
             if current != nil && canShare {
                 Button("Share album",systemImage:"square.and.arrow.up") { sharing=LinkTarget(path:album,album:true) }
             }
@@ -871,6 +922,7 @@ struct PhotosView: View {
             detail
         }
         .onChange(of: model.photoRoot) { _, _ in show() }
+        .onChange(of: kinds) { _, _ in selected = []; focused = "" }
         .onChange(of: filter) { _, _ in selected = [] }
         .onChange(of: model.library.albums.map(\.name)) { _, names in
             if !album.isEmpty && !names.contains(album) { show() }
@@ -944,7 +996,7 @@ private struct ShareSource: View {
             !$0.folder
                 && [
                     "jpg", "jpeg", "png", "heic", "heif", "avif", "gif", "bmp", "webp", "tif", "tiff", "dng",
-                    "arw", "mov", "mp4",
+                    "arw", "cr2", "cr3", "nef", "nrw", "raf", "rw2", "orf", "pef", "srw", "mov", "mp4",
                 ].contains(($0.name as NSString).pathExtension.lowercased())
         }
         return List {
@@ -1089,6 +1141,7 @@ private struct PictureInformation: View {
             List {
                 Section("Picture") {
                     Text(picture.name.isEmpty ? picture.file : picture.name)
+                    LabeledContent("Type", value: picture.pictureKind.title)
                     LabeledContent("Taken", value: picture.captured.replacingOccurrences(of: "T", with: " "))
                     LabeledContent(
                         "Uploaded from", value: picture.device.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown")

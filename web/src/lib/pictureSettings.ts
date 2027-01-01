@@ -26,7 +26,7 @@ export const pictureImport = (root: string, path: string, folder: boolean) =>
   "/photos?" +
   new URLSearchParams({ from: root, path, kind: folder ? "folder" : "file" });
 export const isMedia = (name: string) =>
-  /\.(jpe?g|png|heic|heif|avif|gif|webp|bmp|tiff?|arw|dng|mov|mp4)$/i.test(
+  /\.(jpe?g|png|heic|heif|avif|gif|webp|bmp|tiff?|arw|dng|cr2|cr3|nef|nrw|raf|rw2|orf|pef|srw|mov|mp4)$/i.test(
     name,
   );
 export function browserDevice() {

@@ -844,3 +844,20 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+#picture-types:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+}
+#picture-types button {
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: var(--text-sm);
+}
+#picture-types button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+  border-color: transparent;
+}

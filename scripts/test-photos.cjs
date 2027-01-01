@@ -64,6 +64,16 @@ async function run() {
     await page.waitForFunction(
       () => document.querySelector(".photos-tile img")?.naturalWidth > 0,
     );
+    await button("Filter by type").click();
+    const types=page.getByRole("group",{name:"Picture types"});
+    await types.getByText("RAW",{exact:true}).click();
+    await page.getByText("No matching photos").waitFor();
+    assert.equal(await tile.count(),0);
+    await types.getByText("Screenshots",{exact:true}).click();
+    assert.equal(await types.locator('[aria-pressed="true"]').count(),2);
+    await types.getByText("All types").click();
+    await tile.waitFor();
+    await button("Filter by type").click();
     await button("Share album").click();
     const [post]=await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/api/shares")),button("Create Link").click()]);
     assert.ok(post.ok());

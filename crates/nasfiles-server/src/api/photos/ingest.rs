@@ -16,6 +16,7 @@ pub struct Options {
     source_root: Option<String>,
     backup_mode: Option<String>,
     device: Option<String>,
+    screenshot: Option<bool>,
 }
 
 pub(super) async fn hash_file(path: &FsPath, limit: u64) -> Result<String, Status> {
@@ -290,9 +291,46 @@ pub async fn import(
     let config = state.config.clone();
     let source = temp.to_path_buf();
     let hint = name.clone();
-    let (ext, capture) = tokio::task::spawn_blocking(move || media(&source, &hint, &config))
-        .await
-        .map_err(internal)??;
+    // RAW containers overlap TIFF and ISO BMFF. Verify the actual type and
+    // dimensions before publication, including unnamed Photos picker data.
+    let requested = FsPath::new(&hint)
+        .extension()
+        .and_then(|v| v.to_str())
+        .and_then(kind::raw_type);
+    let probe = if (requested.is_some() || hint.is_empty()) && !config.no_server_side_execution {
+        analysis::metadata(&source).await
+    } else {
+        Value::Null
+    };
+    let (ext, capture) = if let Some(raw) = probe["FileType"].as_str().and_then(kind::raw_type) {
+        let w = probe["ImageWidth"].as_u64().unwrap_or_default();
+        let h = probe["ImageHeight"].as_u64().unwrap_or_default();
+        if w == 0 || h == 0 {
+            return Err(Status::UNPROCESSABLE_ENTITY);
+        }
+        if w > u64::from(config.thumbnail_max_image_width)
+            || h > u64::from(config.thumbnail_max_image_height)
+        {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        let taken = probe["DateTimeOriginal"].as_str().and_then(|v| {
+            PrimitiveDateTime::parse(
+                v,
+                format_description!("[year]:[month]:[day] [hour]:[minute]:[second]"),
+            )
+            .ok()
+        });
+        (raw, taken)
+    } else {
+        if requested.is_some()
+            && (probe["FileType"].is_string() || !matches!(requested, Some("arw" | "dng")))
+        {
+            return Err(Status::UNSUPPORTED_MEDIA_TYPE);
+        }
+        tokio::task::spawn_blocking(move || media(&source, &hint, &config))
+            .await
+            .map_err(internal)??
+    };
     let date = capture
         .map(|dt| dt.date())
         .or(fallback)
@@ -366,10 +404,11 @@ pub async fn import(
     };
     drop(temp);
     sqlx::query(
-        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device)
-         VALUES($1,$2,$3,$4,$5,$6,$7)
+        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device,screenshot)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT(owner_id,root_key,path) DO UPDATE SET
             checksum=excluded.checksum, deleted_at=0,
+            screenshot=CASE WHEN excluded.screenshot=1 THEN 1 ELSE photo_library.screenshot END,
             original_name=COALESCE(NULLIF(photo_library.original_name,''),excluded.original_name),
             captured=COALESCE(NULLIF(photo_library.captured,''),excluded.captured)",
     )
@@ -380,6 +419,7 @@ pub async fn import(
     .bind(name)
     .bind(captured)
     .bind(device.trim())
+    .bind(i64::from(options.screenshot.unwrap_or(false)))
     .execute(&state.pool)
     .await
     .map_err(internal)?;

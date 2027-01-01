@@ -22,6 +22,8 @@ import { Icon } from "../components/Icon";
 import { TopBar } from "../components/TopBar";
 import {
   dayGroups,
+  mediaKinds,
+  type MediaKind,
   sections,
   type Section,
   duplicateGroups,
@@ -170,7 +172,9 @@ function Gallery({
   setBusy: (busy: boolean) => void;
 }) {
   const url = endpoint(root);
-  const [album, setAlbum] = useState(()=>new URLSearchParams(location.search).get("album") || "");
+  const [album, setAlbum] = useState(
+    () => new URLSearchParams(location.search).get("album") || "",
+  );
   const [section, setSection] = useState<Section>(initialSection);
   const [person, setPerson] = useState("");
   const favorites = section === "favorites",
@@ -203,6 +207,20 @@ function Gallery({
         bubble.hidden = true;
       }, 900);
     }
+  }
+  const [kinds, setKinds] = useState<MediaKind[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  function toggleKind(kind?: MediaKind) {
+    setKinds((current) =>
+      !kind
+        ? []
+        : current.includes(kind)
+          ? current.filter((value) => value !== kind)
+          : [...current, kind],
+    );
+    setSelected([]);
+    setViewer("");
+    setPage(120);
   }
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -296,6 +314,10 @@ function Gallery({
       : duplicate
         ? groups.flat()
         : (data?.photos ?? []);
+    if (kinds.length)
+      items = items.filter((p) =>
+        kinds.includes(p.kind ?? (movie(p.path) ? "video" : "other")),
+      );
     if (section === "map") items = items.filter(locationOf);
     if (person)
       items = items.filter((p) => p.faces.some((f) => f.id === person));
@@ -317,6 +339,7 @@ function Gallery({
     person,
     favorites,
     search,
+    kinds,
   ]);
   const visible = useMemo(
     () => (albums || peopleIndex ? [] : feed),
@@ -492,7 +515,10 @@ function Gallery({
           files = [];
           let count = 0;
           while (pending.length) {
-            if (controller.signal.aborted) { setNotice("Stopped"); return; }
+            if (controller.signal.aborted) {
+              setNotice("Stopped");
+              return;
+            }
             if (++count > 2000)
               throw new Error("Too many folders. Choose a smaller source.");
             const dir = pending.pop()!;
@@ -889,7 +915,7 @@ function Gallery({
                 type="file"
                 hidden
                 multiple
-                accept="image/*,video/mp4,video/quicktime,.arw,.dng"
+                accept="image/*,video/mp4,video/quicktime,.arw,.dng,.cr2,.cr3,.nef,.nrw,.raf,.rw2,.orf,.pef,.srw"
                 onChange={(e) => {
                   void ingest(Array.from(e.target.files || []));
                   e.target.value = "";
@@ -910,6 +936,19 @@ function Gallery({
           )}
         </div>
         <div className="photos-tools">
+          {!albums && !peopleIndex && (
+            <button
+              aria-expanded={filterOpen}
+              aria-controls="picture-types"
+              className="picture-filter"
+              onClick={() => setFilterOpen(!filterOpen)}
+            >
+              <Icon name="sliders" size={16} />
+              {kinds.length
+                ? kinds.map((key) => mediaKinds[key]).join(" · ")
+                : "Filter by type"}
+            </button>
+          )}
           {writable && !!settings?.sources?.length && (
             <details className="folder-shortcuts">
               <summary>
@@ -936,7 +975,10 @@ function Gallery({
               Share album
             </button>
           )}
-          {(section === "people" || section === "map" || duplicate) &&
+          {(filterOpen ||
+            section === "people" ||
+            section === "map" ||
+            duplicate) &&
             writable &&
             data?.photos.some(
               (p) => !p.indexed || (data.faceDetection && !p.scanned),
@@ -1073,6 +1115,27 @@ function Gallery({
             </div>
           )}
         </div>
+        {!albums && !peopleIndex && (
+          <div
+            id="picture-types"
+            role="group"
+            aria-label="Picture types"
+            hidden={!filterOpen}
+          >
+            <button aria-pressed={!kinds.length} onClick={() => toggleKind()}>
+              All types
+            </button>
+            {(Object.keys(mediaKinds) as MediaKind[]).map((key) => (
+              <button
+                key={key}
+                aria-pressed={kinds.includes(key)}
+                onClick={() => toggleKind(key)}
+              >
+                {mediaKinds[key]}
+              </button>
+            ))}
+          </div>
+        )}
         {!dialog && !focus && feedback}
         {loadError && <p role="alert">{message(loadError)}</p>}
         {section === "map" && visible.length > 0 && (
@@ -1149,7 +1212,7 @@ function Gallery({
             <div className="photos-empty">
               <Icon name="image" size={44} />
               <h2>
-                {search
+                {search || kinds.length
                   ? "No matching photos"
                   : deleted
                     ? "Nothing recently deleted"
@@ -1166,21 +1229,27 @@ function Gallery({
                               : "Start your library"}
               </h2>
               <p>
-                {search
-                  ? "Try another date or tag."
-                  : deleted
-                    ? "Items removed from Pictures appear here until restored or forgotten."
-                    : duplicate
-                      ? "Identical imports already reuse a single original."
-                      : peopleIndex
-                        ? "Faces from analyzed photos and video previews appear here."
-                        : section === "map"
-                          ? "Import pictures with embedded GPS coordinates."
-                          : favorites
-                            ? "Use the heart on a photo to save it here."
-                            : writable
-                              ? "Drop photos here or import from your share. Originals are organized by year, month and day."
-                              : "No photos to display."}
+                {kinds.length ? (
+                  <button onClick={() => toggleKind()}>
+                    Clear type filter
+                  </button>
+                ) : search ? (
+                  "Try another date or tag."
+                ) : deleted ? (
+                  "Items removed from Pictures appear here until restored or forgotten."
+                ) : duplicate ? (
+                  "Identical imports already reuse a single original."
+                ) : peopleIndex ? (
+                  "Faces from analyzed photos and video previews appear here."
+                ) : section === "map" ? (
+                  "Import pictures with embedded GPS coordinates."
+                ) : favorites ? (
+                  "Use the heart on a photo to save it here."
+                ) : writable ? (
+                  "Drop photos here or import from your share. Originals are organized by year, month and day."
+                ) : (
+                  "No photos to display."
+                )}
               </p>
             </div>
           )
