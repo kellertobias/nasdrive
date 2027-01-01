@@ -17,6 +17,7 @@
 		4058D79162F323C070A5719D /* Provider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD312F2CEDA6380CFAB7E1FB /* Provider.swift */; };
 		585DDA59ECEB7B4A30B9B6EB /* PhotoImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E605400B6F2A20F4E376AA /* PhotoImport.swift */; };
 		5EE14856808736001EA15F05 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
+		9E01BABBEF49580DE0478F4F /* PictureMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F786B6A82D07DAA2ECAEE34 /* PictureMap.swift */; };
 		AD0477D535FB7DFD2F29533F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
 		B1818881DEC54BF96F996DDD /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0861131385A05C4940E7B2A3 /* Drive.swift */; };
 		D4B403D38346B794CA896950 /* cities.json in Resources */ = {isa = PBXBuildFile; fileRef = A8FCF500B68B41C0B4491D06 /* cities.json */; };
@@ -59,6 +60,7 @@
 		0861131385A05C4940E7B2A3 /* Drive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drive.swift; sourceTree = "<group>"; };
 		0E302084B3F9F14BE22726C5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		3ABD28803B7F9AD54EB21A23 /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
+		4F786B6A82D07DAA2ECAEE34 /* PictureMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureMap.swift; sourceTree = "<group>"; };
 		50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		6A62F65C51822858D7364F3E /* DriveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveTests.swift; sourceTree = "<group>"; };
 		6DB06447843C321AA4134A00 /* DriveFiles.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = DriveFiles.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -142,6 +144,7 @@
 				C604E0BD155A734A424C2784 /* Info.plist */,
 				82DE79F019A09796FE5C868B /* Photos.swift */,
 				FF83BE337BD6B4C0564E9FED /* PictureCities.swift */,
+				4F786B6A82D07DAA2ECAEE34 /* PictureMap.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -286,6 +289,7 @@
 				585DDA59ECEB7B4A30B9B6EB /* PhotoImport.swift in Sources */,
 				3BE7C33831AF931EDCE3DF92 /* Photos.swift in Sources */,
 				EB08077B967EFFBA2680802D /* PictureCities.swift in Sources */,
+				9E01BABBEF49580DE0478F4F /* PictureMap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

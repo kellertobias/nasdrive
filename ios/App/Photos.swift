@@ -303,7 +303,7 @@ private struct BackupFailure: LocalizedError {
     var errorDescription: String? { "\(count) photos could not be imported. Unsupported images were skipped." }
 }
 
-private struct Tile: View {
+struct Tile: View {
     @EnvironmentObject var model: Library
     let picture: Picture
     @State private var image: UIImage?
@@ -441,7 +441,6 @@ struct PhotosView: View {
             if hiddenKinds.contains(pic.pictureKind) { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
-            if let selectedCity, !selectedCity.paths.contains(pic.path) { return false }
             if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
                 return false
             }
@@ -604,7 +603,7 @@ struct PhotosView: View {
         }
     }
     private var detail: some View {
-        let items = pictures
+        let items = locationItems
         let photo = items.first { $0.path == focused }
         return VStack(spacing: 12) {
             TabView(selection: $focused) {
@@ -726,36 +725,12 @@ struct PhotosView: View {
     private var selectedPerson: PersonGroup? { person.isEmpty ? nil : people.first { $0.id == person } }
     @ViewBuilder private func collections(_ items: [Picture]) -> some View {
         if section == .map {
-            Map(initialPosition: .automatic) {
-                ForEach(items) { picture in
-                    if let point = picture.location {
-                        Annotation(picture.name, coordinate: point) {
-                            Button {
-                                focused = picture.path
-                            } label: {
-                                Tile(picture: picture).frame(width: 48, height: 48).clipShape(
-                                    RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                    }
-                }
-            }
-            .mapStyle(.standard)
-            .mapControls { MapCompass() }
-            .id(selectedCity?.id)
-            .frame(height: 330)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .padding()
-            if selectedCity != nil {
-                Button("All locations", systemImage: "chevron.left") {
-                    selectedCity = nil
-                    selected = []
-                }
-            } else if !items.isEmpty {
-                TopCities(items: items) { city in
-                    selectedCity = city
-                    selected = []
-                }
+            PictureMap(items: items) { selectedCity = $0 }
+                .frame(height: 380)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .padding()
+            if !items.isEmpty {
+                TopCities(items: items) { selectedCity = $0 }
             }
         }
         if section == .albums && album.isEmpty {
@@ -857,9 +832,57 @@ struct PhotosView: View {
                 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }.menuActionDismissBehavior(.disabled)
     }
+    private var locationItems: [Picture] {
+        guard let selectedCity else { return pictures }
+        return pictures.filter { selectedCity.paths.contains($0.path) }
+    }
+
+    private var locationGallery: some View {
+        let items = locationItems
+        return GeometryReader { frame in
+            HStack(alignment: .top, spacing: 8) {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
+                        ForEach(items) { picture in tile(picture) }
+                    }
+                }
+                .refreshable { await model.sync() }
+                Map(initialPosition: .automatic) {
+                    ForEach(items) { picture in
+                        if let point = picture.location {
+                            Marker(picture.name, coordinate: point)
+                        }
+                    }
+                }
+                .mapStyle(.standard)
+                .frame(width: min(frame.size.width * 0.32, 390), height: min(frame.size.height * 0.72, 540))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            }.padding(.horizontal, 8)
+        }
+        .navigationTitle(selectedCity?.name ?? "Location")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if writable {
+                Button(selecting ? "Done" : "Select") {
+                    selecting.toggle()
+                    selected = []
+                }.disabled(busy)
+                if selecting {
+                    Menu("\(selected.count) selected") { actions(Array(selected)) }
+                        .disabled(selected.isEmpty || busy)
+                }
+            }
+        }
+        .navigationDestination(
+            isPresented: Binding(get: { !focused.isEmpty }, set: { if !$0 { focused = "" } })
+        ) {
+            detail
+        }
+    }
+
     private var gallery: some View {
         let items = pictures
-        let groups = Dictionary(grouping: items) { item -> String in
+        let groups = section == .map ? [:] : Dictionary(grouping: items) { item -> String in
             if section == .duplicates { return item.visual ?? item.checksum ?? item.id }
             if section == .deleted, let timestamp = item.deletedAt {
                 let date = Date(timeIntervalSince1970: Double(timestamp) / 1000)
@@ -893,28 +916,30 @@ struct PhotosView: View {
                         "Import with + or drop images here. Touch and hold a photo to edit tags and album membership."
                     ))
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 3)], spacing: 3) {
-                ForEach(groups.keys.sorted(by: >), id: \.self) { day in
-                    Section {
-                        ForEach(groups[day] ?? []) { picture in tile(picture) }
-                    } header: {
-                        Text(
-                            section == .duplicates ? "Matches · " + String(groups[day]?.count ?? 0) : month(day)
-                        ).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(
-                            .horizontal
-                        ).padding(.top)
+            if section != .map {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 3)], spacing: 3) {
+                    ForEach(groups.keys.sorted(by: >), id: \.self) { day in
+                        Section {
+                            ForEach(groups[day] ?? []) { picture in tile(picture) }
+                        } header: {
+                            Text(
+                                section == .duplicates ? "Matches · " + String(groups[day]?.count ?? 0) : month(day)
+                            ).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(
+                                .horizontal
+                            ).padding(.top)
+                        }
                     }
                 }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
         }
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visible in
-            guard let item = visible.first, item.count >= 7 else { return }
+            guard section != .map, let item = visible.first, item.count >= 7 else { return }
             let key = String(item.pictureDate.prefix(7))
             if key.count == 7 { scrollDate = month(key) }
         }
         .overlay(alignment: .trailing) {
-            if scrolling && !scrollDate.isEmpty && section != .duplicates && section != .deleted {
+            if scrolling && !scrollDate.isEmpty && section != .map && section != .duplicates && section != .deleted {
                 Text(scrollDate).font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
                     .padding(.trailing, 10).allowsHitTesting(false)
             }
@@ -934,7 +959,7 @@ struct PhotosView: View {
             if current != nil && canShare {
                 Button("Share album",systemImage:"square.and.arrow.up") { sharing=LinkTarget(path:album,album:true) }
             }
-            if writable {
+            if writable && section != .map {
                 Button(selecting ? "Done" : "Select") {
                     selecting.toggle()
                     selected = []
@@ -986,7 +1011,7 @@ struct PhotosView: View {
                 gallery
             }
         }
-        .navigationTitle(current?.name ?? selectedCity?.name ?? selectedPerson?.label ?? section.rawValue)
+        .navigationTitle(current?.name ?? selectedPerson?.label ?? section.rawValue)
         .onAppear {
             if startAlbum && !didPrompt && model.photoRoot != "" && album.isEmpty && writable {
                 didPrompt = true
@@ -1008,7 +1033,19 @@ struct PhotosView: View {
             Text("This combines both groups permanently.")
         }
         .navigationDestination(
-            isPresented: Binding(get: { !focused.isEmpty }, set: { if !$0 { focused = "" } })
+            isPresented: Binding(get: { selectedCity != nil }, set: { showing in
+                if !showing {
+                    selectedCity = nil
+                    selecting = false
+                    selected = []
+                    focused = ""
+                }
+            })
+        ) {
+            locationGallery
+        }
+        .navigationDestination(
+            isPresented: Binding(get: { selectedCity == nil && !focused.isEmpty }, set: { if !$0 { focused = "" } })
         ) {
             detail
         }

@@ -15,6 +15,14 @@ const group = (label, length) => ({
   items: Array.from({ length }, (_, i) => ({ path: label + "/" + i })),
 });
 
+test("the continuous map grid uses the whole first row and stays virtualized", () => {
+  const layout = layoutTimeline([group("", 100_001)], 968, false);
+  assert.equal(layout.sections[0].grid, 0);
+  const { ranges: [range] } = timelineWindow(layout, 0, 640);
+  assert.equal(range.y, 0);
+  assert.ok(range.end <= 6 * layout.columns);
+});
+
 test("capture time, not the hash in the filename, decides order within a day", () => {
   const personal = { path: "Pictures/2023/12/31/x.jpg", captured: "" };
   const morning = { path: "2024/01/01/z.jpg", captured: "2024-01-01T10:00:00" };

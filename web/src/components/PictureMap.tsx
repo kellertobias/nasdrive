@@ -1,24 +1,78 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { locationOf, title, type Photo } from "../lib/photos";
+import { locationOf, type Photo } from "../lib/photos";
 import { pictureMapStyle } from "../lib/pictureSettings";
+
+import api from "../api/client";
+import { clusterPhotos, type PictureSpot } from "../lib/pictureClusters";
+
+function stackIcon(spot: PictureSpot, root: string) {
+  const stack = document.createElement("span");
+  const previews = spot.items.slice(0, 5);
+  for (let i = previews.length - 1; i >= 0; i--) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.decoding = "async";
+    image.src = api.thumbnailUrl(
+      root,
+      previews[i].path,
+      160,
+      undefined,
+      0,
+      "jpeg",
+    );
+    image.style.transform =
+      "translate(" + i * 2 + "px," + -i * 2 + "px) rotate(" + i * 3 + "deg)";
+    image.onerror = () => {
+      image.hidden = true;
+    };
+    stack.append(image);
+  }
+  if (spot.items.length > 1) {
+    const count = document.createElement("b");
+    count.textContent = String(spot.items.length);
+    stack.append(count);
+  }
+  return L.divIcon({
+    className: "picture-stack",
+    html: stack,
+    iconSize: [54, 54],
+    iconAnchor: [27, 27],
+  });
+}
+
+export type MapCamera = {
+  filter: string;
+  center: [number, number];
+  zoom: number;
+};
 
 export default function PictureMap({
   photos,
-  open,
+  root,
+  onSpot,
+  camera,
+  filter = "",
   small = false,
 }: {
   photos: Photo[];
-  open?: (photo: Photo) => void;
+  root?: string;
+  onSpot?: (spot: PictureSpot) => void;
+  camera?: RefObject<MapCamera | null>;
+  filter?: string;
   small?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const open = useRef(onSpot);
+  useEffect(() => {
+    open.current = onSpot;
+  }, [onSpot]);
   useEffect(() => {
     if (!ref.current) return;
     const map = L.map(ref.current, {
       attributionControl: false,
-      scrollWheelZoom: false,
+      scrollWheelZoom: !!root,
       zoomControl: !small,
       minZoom: 1,
       maxZoom: 19,
@@ -26,37 +80,19 @@ export default function PictureMap({
       zoomAnimation: false,
     });
     const coords: L.LatLngTuple[] = [];
-    const locations = new Map<string, Photo[]>();
-    for (const p of photos) {
-      const ll = locationOf(p);
-      if (!ll) continue;
-      const key = ll.join(",");
-      const list = locations.get(key) ?? [];
-      list.push(p);
-      locations.set(key, list);
-    }
-    for (const list of locations.values()) {
-      const ll = locationOf(list[0])!;
-      coords.push(ll);
-      const dot = L.circleMarker(ll, {
-        radius: small ? 6 : 9,
-        color: "white",
-        weight: 3,
-        fillColor: "#236adc",
-        fillOpacity: 1,
-      }).addTo(map);
-      const label = document.createElement("span");
-      label.textContent =
-        list.length === 1 ? title(list[0]) : list.length + " items";
-      dot.bindTooltip(label);
-      if (open) dot.on("click", () => open(list[0]));
+    for (const photo of photos) {
+      const point = locationOf(photo);
+      if (!point) continue;
+      coords.push(point);
     }
     let disposed = false;
     function frame(online: boolean) {
-      if (coords.length) {
+      if (camera?.current?.filter === filter) {
+        map.setView(camera.current.center, camera.current.zoom);
+      } else if (coords.length) {
         map.fitBounds(coords, {
           maxZoom: online ? (small ? 14 : 15) : small ? 4 : 6,
-          padding: [20, 20],
+          padding: root ? [48, 48] : [20, 20],
         });
       } else {
         const zoom = Math.round(Math.log2(map.getSize().x / 256));
@@ -97,14 +133,79 @@ export default function PictureMap({
       });
       tiles.addTo(map);
     }
+    if (coords.length) {
+      let zoom = -1;
+      let spots: PictureSpot[] = [];
+      const markers = new Map<string, L.Layer>();
+      function draw() {
+        if (zoom !== map.getZoom()) {
+          zoom = map.getZoom();
+          // A dense gallery can contain thousands of captures on a single
+          // street. Keep the side map bounded too, using smaller dots.
+          spots = clusterPhotos(photos, zoom, root ? 78 : 8);
+          for (const marker of markers.values()) marker.remove();
+          markers.clear();
+        }
+        const viewport = map.getBounds().pad(0.1);
+        for (const spot of spots) {
+          const existing = markers.get(spot.id);
+          if (!viewport.contains(spot.point)) {
+            existing?.remove();
+            markers.delete(spot.id);
+          } else if (!existing) {
+            if (!root) {
+              const dot = L.circleMarker(spot.point, {
+                radius: small ? 6 : 5,
+                color: "white",
+                weight: 2,
+                fillColor: "#236adc",
+                fillOpacity: 1,
+                interactive: false,
+              }).addTo(map);
+              markers.set(spot.id, dot);
+              continue;
+            }
+            const n = spot.items.length;
+            const label =
+              "View " +
+              n +
+              (n === 1 ? " item" : " items") +
+              " at this location";
+            const marker = L.marker(spot.point, {
+              icon: stackIcon(spot, root),
+              title: label,
+              riseOnHover: true,
+            }).addTo(map);
+            marker.getElement()?.setAttribute("aria-label", label);
+            marker.on("click", () => open.current?.(spot));
+            marker.on("keydown", (e) => {
+              if (
+                e.originalEvent.key === "Enter" ||
+                e.originalEvent.key === " "
+              ) {
+                e.originalEvent.preventDefault();
+                open.current?.(spot);
+              }
+            });
+            markers.set(spot.id, marker);
+          }
+        }
+      }
+      draw();
+      map.on("moveend", draw);
+    }
     const observer = new ResizeObserver(() => map.invalidateSize());
     observer.observe(ref.current);
     return () => {
+      if (camera && coords.length) {
+        const { lat, lng } = map.getCenter();
+        camera.current = { filter, center: [lat, lng], zoom: map.getZoom() };
+      }
       disposed = true;
       observer.disconnect();
       map.remove();
     };
-  }, [photos, open, small]);
+  }, [photos, root, small, camera, filter]);
   return (
     <div
       className={"picture-map" + (small ? " mini" : "")}

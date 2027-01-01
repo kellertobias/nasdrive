@@ -124,3 +124,18 @@ test("Pictures links preserve nested selections and reserved characters", () => 
   assert.equal(pictureUrl("people","person/1"), "/photos?person=person%2F1#people");
   assert.equal(pictureUrl("pictures"),"/photos");
 });
+
+test("map stacks split by zoom and include every located item once", async () => {
+  const { clusterPhotos } = await import("../src/lib/pictureClusters.ts");
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    path: "Pictures/" + i + ".jpg",
+    exif: { GPSLatitude: "51.2", GPSLongitude: i < 6 ? "7.1" : "7.1005" },
+  }));
+  const overview = clusterPhotos([...items, { path: "no-location" }], 15);
+  assert.equal(overview.length, 1);
+  assert.deepEqual(overview[0].items, items);
+  const close = clusterPhotos(items, 18);
+  assert.deepEqual(close.map((s) => s.items.length), [6, 6]);
+  assert.deepEqual(close.flatMap((s) => s.items), items);
+  assert.notEqual(close[0].id, close[1].id);
+});

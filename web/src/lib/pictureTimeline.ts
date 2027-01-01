@@ -40,7 +40,7 @@ export function layoutTimeline(
   let height = 0;
   const sections = groups.map((group, i) => {
     const top = height + (i ? 16 : 0);
-    const grid = top + 32;
+    const grid = top + (group.label ? 32 : 0);
     const rows = Math.ceil(group.items.length / columns);
     height = grid + rows * pitch - gap;
     return { group, top, grid, rows };

@@ -81,7 +81,7 @@ export function PictureTimeline({
 
   useLayoutEffect(() => {
     const list = track.current!;
-    const badge = bubble.current!;
+    const badge = bubble.current;
     const main = list.parentElement!;
     const header = main.querySelector<HTMLElement>(".picture-header")!;
     const mobile = window.matchMedia("(max-width: 760px)");
@@ -127,7 +127,7 @@ export function PictureTimeline({
         return { layout, scrollable: limit > 0, ...view, previous };
       });
 
-      if (scrolling && bottom > 0) {
+      if (badge && scrolling && bottom > 0) {
         badge.hidden = false;
         badge.textContent = layout.sections[view.active].group.label;
         const progress = scrollTop / Math.max(1, limit);
@@ -174,13 +174,13 @@ export function PictureTimeline({
       mobile.removeEventListener("change", measure);
       main.removeEventListener("scroll", scroll);
       clearTimeout(timer);
-      badge.hidden = true;
+      if (badge) badge.hidden = true;
     };
   }, [groups, latest]);
 
   const layout = frame?.layout;
   return (
-    <div className="picture-timeline" ref={track}>
+    <div className="picture-timeline" data-flat={!groups[0].label || undefined} ref={track}>
       {frame?.scrollable &&
         monthHost &&
         createPortal(<MonthFlap frame={frame} />, monthHost)}
@@ -188,8 +188,8 @@ export function PictureTimeline({
         frame.ranges.map(({ section, start, end, y }) => {
           const { group, top } = layout.sections[section];
           return (
-            <section key={group.label} data-month={group.label} style={{ top }}>
-              <h2>{group.label}</h2>
+            <section key={group.label} data-month={group.label || undefined} style={{ top }}>
+              {group.label && <h2>{group.label}</h2>}
               {end > start && (
                 <div
                   className="photos-grid"
@@ -206,7 +206,9 @@ export function PictureTimeline({
             </section>
           );
         })}
-      <output className="scroll-date" ref={bubble} aria-hidden="true" hidden />
+      {groups[0].label && (
+        <output className="scroll-date" ref={bubble} aria-hidden="true" hidden />
+      )}
     </div>
   );
 }

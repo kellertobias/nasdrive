@@ -48,6 +48,8 @@ import {
 } from "../lib/photos";
 import { PicturesNav } from "../components/PicturesNav";
 import { rankCities } from "../lib/pictureCities";
+import type { MapCamera } from "../components/PictureMap";
+import { clusterPhotos } from "../lib/pictureClusters";
 import { FolderTree } from "../components/FolderTree";
 import { PictureViewer, Portrait } from "../components/PictureViewer";
 import type { UserInfo } from "../api/client";
@@ -85,6 +87,10 @@ function initialSection(): Section {
     sections.find(([key]) => key === hash)?.[0] ??
     (hash === "new" ? "albums" : "pictures")
   );
+}
+function mapSelection(params: URLSearchParams) {
+  const spot = params.get("spot");
+  return spot ? "spot:" + spot : params.get("city") || "";
 }
 export const Route = createFileRoute("/photos")({ component: Photos });
 const noExclusions: MediaKind[] = [];
@@ -197,8 +203,13 @@ function Gallery({
     section === "people" ? params.get("person") || "" : "",
   );
   const [city, setCity] = useState(
-    section === "map" ? params.get("city") || "" : "",
+    section === "map" ? mapSelection(params) : "",
   );
+  const camera = useRef<MapCamera | null>(null);
+  const [pickedSpot, setPickedSpot] = useState<{ id: string; paths: Set<string> }>();
+  const spot = city.startsWith("spot:");
+  const overview = section === "map" && !city;
+  const placeDetail = section === "map" && !!city;
   const favorites = section === "favorites",
     deleted = section === "deleted";
   const scroller = useRef<HTMLElement>(null);
@@ -216,6 +227,19 @@ function Gallery({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [viewer, setViewer] = useState("");
+  useEffect(() => {
+    function restoreMap() {
+      if (location.hash !== "#map" || location.pathname !== "/photos") return;
+      setCity(mapSelection(new URLSearchParams(location.search)));
+      setSection("map");
+      setAlbum("");
+      setPerson("");
+      setSelected([]);
+      setViewer("");
+    }
+    window.addEventListener("popstate", restoreMap);
+    return () => window.removeEventListener("popstate", restoreMap);
+  }, []);
   const [notice, setNotice] = useState("");
   const [lastImport, setLastImport] = useState<Set<string>>();
   const [error, setError] = useState("");
@@ -299,7 +323,7 @@ function Gallery({
     () => (section === "people" ? peopleIn(data?.photos || []) : []),
     [data, section],
   );
-  const cities = useCityGroups(data?.photos, section === "map");
+  const cities = useCityGroups(data?.photos, section === "map" && !spot);
   const currentCity = cities.groups.find((group) => group.id === city);
   const currentPerson = people.find((p) => p.face.id === person);
   const albums = section === "albums" && !active,
@@ -309,7 +333,7 @@ function Gallery({
     () => (duplicate ? duplicateGroups(data?.photos || []) : []),
     [data, duplicate],
   );
-  const visible = useMemo(() => {
+  const filtered = useMemo(() => {
     if (albums || peopleIndex) return [];
     let items = deleted
       ? (data?.deleted ?? [])
@@ -321,7 +345,7 @@ function Gallery({
     if (hidden.length)
       items = items.filter((p) => !hidden.includes(mediaKind(p)));
     if (section === "map")
-      items = city
+      items = city && !spot
         ? items.filter((p) => currentCity?.paths.has(p.path))
         : items.filter(locationOf);
     if (person)
@@ -344,21 +368,28 @@ function Gallery({
     groups,
     section,
     city,
+    spot,
     currentCity,
     person,
     favorites,
     search,
     hidden,
   ]);
+  const visible = useMemo(() => {
+    if (!spot) return filtered;
+    // Retain the selected stack when a search hides its cover or a new
+    // picture changes the clustering order while the gallery is open.
+    if (pickedSpot?.id === city)
+      return filtered.filter((p) => pickedSpot.paths.has(p.path));
+    const zoom = Number(city.split(":")[1]);
+    if (!Number.isInteger(zoom) || zoom < 1 || zoom > 19) return [];
+    return clusterPhotos(filtered, zoom).find((s) => s.id === city)?.items ?? [];
+  }, [spot, filtered, city, pickedSpot]);
   const topCities = useMemo(
     () => section === "map" && !city ? rankCities(cities.groups, visible) : [],
     [section, city, cities.groups, visible],
   );
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
-  const openMarker = useCallback(
-    (photo: Photo) => setViewer(photo.path),
-    [setViewer],
-  );
   const index = viewer ? visible.findIndex((p) => p.path === viewer) : -1;
   const focus = visible[index];
   const targets = focus ? [focus.path] : selected;
@@ -378,6 +409,11 @@ function Gallery({
     (s) => s.root === sourceRoot && s.path === source,
   );
   const timeline = useMemo(() => {
+    // Keep virtual rows on Map, but fill a single grid across all dates.
+    if (section === "map")
+      return city && visible.length
+        ? [{ label: "", short: "", compact: "", items: visible }]
+        : [];
     const labels = new Map<string, string>();
     groups.forEach((g, i) => {
       const match = g.every((t) => t.checksum === g[0].checksum)
@@ -412,7 +448,7 @@ function Gallery({
       group.items.push(p);
     }
     return [...result.values()];
-  }, [visible, duplicate, deleted, groups, section]);
+  }, [visible, duplicate, deleted, groups, section, city]);
   function show(
     name = "",
     view: Section = name ? "albums" : "pictures",
@@ -432,7 +468,12 @@ function Gallery({
     setViewer("");
     const main = scroller.current;
     if (main) main.scrollTop = view === "pictures" ? main.scrollHeight : 0;
-    history.replaceState(history.state, "", pictureUrl(view, name || id));
+    const url = pictureUrl(view, name || id);
+    if (overview && view === "map" && id) {
+      history.pushState({ ...history.state, picturePlace: true }, "", url);
+    } else {
+      history.replaceState({ ...history.state, picturePlace: false }, "", url);
+    }
   }
   function next(offset: number) {
     setViewer(
@@ -817,6 +858,7 @@ function Gallery({
   );
   const heading =
     active?.name ||
+    (spot && "Location") ||
     currentCity?.label ||
     currentPerson?.label ||
     sections.find((s) => s[0] === section)?.[1] ||
@@ -831,7 +873,7 @@ function Gallery({
   const canAnalyze =
     (section === "people" || section === "map" || duplicate) && needsAnalysis;
   const hasOptions =
-    !!visible.length ||
+    (!overview && !!visible.length) ||
     canAnalyze ||
     (active && (canShare || writable)) ||
     (writable && (currentPerson || deleted));
@@ -885,7 +927,10 @@ function Gallery({
                 className="picture-back"
                 aria-label={parent}
                 title={parent}
-                onClick={() => show("", section)}
+                onClick={() => {
+                  if (placeDetail && history.state?.picturePlace) history.back();
+                  else show("", section);
+                }}
               >
                 <Icon name="arrowLeft" />
               </button>
@@ -963,7 +1008,7 @@ function Gallery({
               )}
               {hasOptions && (
                 <PictureOptions>
-                  {!!visible.length && (
+                  {!overview && !!visible.length && (
                     <button
                       disabled={busy}
                       onClick={() =>
@@ -1120,10 +1165,19 @@ function Gallery({
             </span>
           </div>
         )}
-        {section === "map" && !isLoading && !(city && cities.loading) && (
-          <div>
+        {overview && !isLoading && (
+          <div className="map-overview">
             <Suspense fallback={<p>Loading map…</p>}>
-              <PictureMap photos={visible} open={openMarker} />
+              <PictureMap
+                photos={visible}
+                root={root}
+                camera={camera}
+                filter={JSON.stringify([root, search, hidden])}
+                onSpot={({ id, items }) => {
+                  setPickedSpot({ id, paths: new Set(items.map((item) => item.path)) });
+                  show("", "map", id);
+                }}
+              />
             </Suspense>
             {topCities.length > 0 && (
               <section className="picture-cities" aria-label="Top cities">
@@ -1141,6 +1195,13 @@ function Gallery({
                 </div>
               </section>
             )}
+          </div>
+        )}
+        {placeDetail && !isLoading && !cities.loading && (
+          <div className="place-map">
+            <Suspense fallback={<p>Loading map…</p>}>
+              <PictureMap photos={visible} />
+            </Suspense>
           </div>
         )}
         {peopleIndex && !isLoading && (

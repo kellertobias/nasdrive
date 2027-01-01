@@ -130,6 +130,8 @@ export const sections = [
 export type Section = "pictures" | (typeof sections)[number][0];
 
 export function pictureUrl(section: Section, id = "") {
+  if (section === "map" && id.startsWith("spot:"))
+    return "/photos?" + new URLSearchParams({ spot: id.slice(5) }) + "#map";
   const key =
     section === "albums" ? "album" : section === "people" ? "person" : "city";
   return (

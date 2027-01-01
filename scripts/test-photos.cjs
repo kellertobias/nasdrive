@@ -344,9 +344,22 @@ async function run() {
       const city = await cityLink.getAttribute("title");
       assert.ok(city && city !== "Other locations");
       const topCities = page.getByRole("region", {name: "Top cities"});
+      const monthUI = gallery.locator(".picture-timeline h2, [data-month], .scroll-date, .picture-month");
+      assert.equal(await tile.count(), 0);
+      assert.equal(await monthUI.count(), 0);
+      const marker = button("View 1 item at this location");
+      await marker.locator("img").evaluate((image) => image.decode());
+      await marker.click();
+      await gallery.getByRole("heading", { name: "Location", exact: true }).waitFor();
+      await page.locator(".place-map .picture-map canvas").waitFor();
+      await button("Open faces.jpg").waitFor();
+      assert.equal(await monthUI.count(), 0);
+      await button("All locations").click();
       await topCities.getByRole("button", {name: city + " 1 item"}).click();
       await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
       await button("Open faces.jpg").waitFor();
+      assert.equal(await monthUI.count(), 0);
+      console.log("Stack and city navigation without dates or overview grid passed");
       await button("All locations").click();
       await cityLink.click();
       await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
@@ -448,6 +461,44 @@ async function run() {
     await page.route("**/thumbnail?*", (route) =>
       route.fulfill({ path: "ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png" }),
     );
+    const points = catalogue.slice(0, 12).map((photo, i) => ({
+      ...photo,
+      exif: { GPSLatitude: "51.2", GPSLongitude: i < 6 ? "7.1" : "7.1005" },
+    }));
+    const locations = (route) =>
+      route.fulfill({ json: { albums: [], deleted: [], photos: points } });
+    await page.route("**/api/photos/Photos", locations);
+    await page.goto(url + "/photos#map");
+    await page.reload();
+    const stack = button("View 12 items at this location");
+    await stack.waitFor();
+    assert.equal(await stack.locator("img").count(), 5);
+    assert.equal(await tile.count(), 0);
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path: process.env.DRIVE_SCREENSHOT + ".stack.png"});
+    await stack.click();
+    await tile.nth(11).waitFor();
+    const side = await page.locator(".place-map").boundingBox();
+    const grid = await page.locator(".picture-timeline").boundingBox();
+    assert.ok(side.x >= grid.x + grid.width - 1);
+    assert.equal(await gallery.locator("section[data-month], .picture-month, .scroll-date").count(), 0);
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path: process.env.DRIVE_SCREENSHOT + ".place.png"});
+    await page.goBack();
+    await stack.waitFor();
+    for (let i = 0; i < 3; i++)
+      await page.locator(".leaflet-control-zoom-in").click();
+    const halves = button("View 6 items at this location");
+    await halves.nth(1).waitFor();
+    await halves.first().click();
+    await tile.nth(5).waitFor();
+    assert.equal(await tile.count(), 6);
+    await button("All locations").click();
+    await halves.nth(1).waitFor();
+    assert.equal(await tile.count(), 0);
+    await page.unroute("**/api/photos/Photos", locations);
+    await page.goto(url + "/photos");
+    console.log("Zoom-dependent stacks, five previews, location grid, side map and Back passed");
     const main = page.locator(".photos-layout main");
     const month = page.locator(".picture-month");
     const atBottom = async () => {
