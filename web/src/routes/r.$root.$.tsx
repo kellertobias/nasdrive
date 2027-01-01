@@ -1380,12 +1380,10 @@ function FileBrowser() {
             {/* Scrolling lives here, not on <aside>, so the resize handle
                 below stays pinned to the edge as the tree scrolls. */}
             <div
+              className="folder-tree-scroll"
               style={{
                 flex: 1,
                 minWidth: 0,
-                overflowY: "auto",
-                overflowX: "hidden",
-                padding: "var(--space-2) 0",
               }}
             >
               {user && (

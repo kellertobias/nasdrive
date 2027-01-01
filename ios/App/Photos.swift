@@ -14,6 +14,7 @@ private extension String {
 }
 struct PhotoFace: Decodable {
     let key: Bool?
+    let faceId: String?
     let id: String
     let name: String
     let bounds: [Double]
@@ -1392,6 +1393,7 @@ private struct PersonPortrait: View {
     }
 }
 private struct PictureInformation: View {
+    @EnvironmentObject var model: Library
     let picture: Picture
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -1420,6 +1422,17 @@ private struct PictureInformation: View {
                         HStack {
                             PersonPortrait(group: group).frame(width: 42, height: 42)
                             Text(group.label)
+                            if let faceId = face.faceId, model.roots.contains(where: { $0.id == model.photoRoot && $0.writable }) {
+                                Spacer()
+                                Menu {
+                                    Button("Set as key picture") {
+                                        model.change(["action":"key_face","person":face.id,"face":faceId]) { dismiss() }
+                                    }.disabled(face.key == true)
+                                    Button("Not this person") {
+                                        model.change(["action":"separate_face","person":face.id,"face":faceId,"path":picture.path]) { dismiss() }
+                                    }
+                                } label: { Image(systemName: "ellipsis.circle") }
+                            }
                         }
                     }
                     if picture.faces?.isEmpty != false {

@@ -72,8 +72,18 @@ async function run() {
     };
     // Empty and populated drop targets, using a real file and the disposable server.
     await change("trash", original.path);
+    const sidebarMetrics = () => page.locator(".folder-tree-scroll").first().evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.paddingTop,css.paddingRight,css.paddingBottom,css.paddingLeft,el.closest("aside").offsetWidth];
+    });
+    await page.goto(url + "/r/~/");
+    await page.locator(".folder-tree-scroll .pictures-nav").first().waitFor();
+    const filesSidebar = await sidebarMetrics();
     await page.goto(url + "/photos");
     await page.getByText("Start your library").waitFor();
+    assert.deepEqual(await sidebarMetrics(),filesSidebar);
+    assert.equal(await page.locator(".folder-tree-scroll").getByText("Photos",{exact:true}).count(),0);
+    console.log("Matching sidebar padding, width and hidden Pictures share passed");
     const navigate = async (name) =>
       page.getByRole("link", { name, exact: true }).click();
     await navigate("Map");
@@ -466,6 +476,12 @@ async function run() {
       await page.waitForFunction(
         () => document.querySelectorAll(".people-grid button").length === 1,
       );
+      await page.locator(".people-grid button").first().click();
+      await button("Open faces.jpg").click();
+      await button("Not this person").first().click();
+      await page.getByText("Face moved to a new unnamed person.").waitFor();
+      await button("All people").click();
+      await page.waitForFunction(()=>document.querySelectorAll(".people-grid button").length===2);
       await button("Toggle Albums").click();
       if (process.env.DRIVE_SCREENSHOT)
         await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".nav.png"});

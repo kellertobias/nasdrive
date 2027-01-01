@@ -44,7 +44,7 @@ On the web, click **Albums**, **People** or **Map** to open that view in the cen
 
 Select a picture to open its details on the right. Edit the capture date or image type and choose **Save details**. Corrections change the catalogue and timeline without moving files, rewriting EXIF or breaking album links. **Automatic** clears the type override. Use **Add to album** to search existing albums or create one for the selection.
 
-In **People**, open a person to see the yearly photo counts. Hover over the name and click the pencil to rename in place. Enter saves and Escape cancels. Select one photo and choose **Set as key picture** in its sidebar. To combine groups, search for the destination in **Merge person**, compare the two portraits, and confirm with **Yes, merge**. The destination keeps its name and key picture.
+In **People**, open a person to see the yearly photo counts. Hover over the name and click the pencil to rename in place. Enter saves and Escape cancels. Select one photo and choose **Set as key picture** in its sidebar. Use **Not this person** beside an incorrect face to put only that detection in a new unnamed group. To combine groups, search for the destination in **Merge person**, compare the two portraits, and confirm with **Yes, merge**. The destination keeps its name and key picture.
 
 ## Local analysis
 

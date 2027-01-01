@@ -1,3 +1,4 @@
+import { useViewStore } from "../state/view";
 import {
   PersonInfo,
   PersonName,
@@ -70,7 +71,7 @@ function Sidebar({
   children: React.ReactNode;
 }) {
   return (
-    <aside>
+    <aside className="folder-tree-scroll">
       <FolderTree
         roots={user?.roots ?? []}
         activeRoot=""
@@ -108,6 +109,7 @@ const endpoint = (root: string) => "/api/photos/" + encodeURIComponent(root);
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 function Photos() {
+  const width = useViewStore((s) => s.sidebarWidth);
   const { data: user } = useQuery({
     queryKey: ["me"],
     queryFn: api.me,
@@ -118,7 +120,10 @@ function Photos() {
   const current = user?.roots.find((r) => r.key === root);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="photos-shell">
+    <div
+      className="photos-shell"
+      style={{ "--pictures-nav-width": width + "px" } as React.CSSProperties}
+    >
       {!current && <TopBar user={user ?? null} currentRoot={root} />}
       {settings.error && <p role="alert">{message(settings.error)}</p>}
       {current ? (
@@ -710,6 +715,42 @@ function Gallery({
     });
     setJob(null);
   }
+  const faceMatches = item?.faces?.map((face, i) => (
+    <div key={face.faceId ?? i} className="face-match">
+      <button onClick={() => show("", "people", face.id)}>
+        <Portrait root={root} photo={item} face={face} />
+        {face.name ||
+          (face.id === person ? currentPerson?.label : "") ||
+          "Unnamed person"}
+      </button>
+      {face.faceId && writable && !deleted && (
+        <button
+          disabled={busy}
+          onClick={() =>
+            void perform(async () => {
+              await change("separate_face", {
+                person: face.id,
+                face: face.faceId!,
+                path: item.path,
+              });
+              if (
+                person === face.id &&
+                currentPerson?.count === 1 &&
+                !item.faces.some(
+                  (f) => f.id === person && f.faceId !== face.faceId,
+                )
+              )
+                show("", "people");
+              if (person === face.id) setViewer("");
+              setNotice("Face moved to a new unnamed person.");
+            }, person !== face.id)
+          }
+        >
+          Not this person
+        </button>
+      )}
+    </div>
+  ));
   const actions = deleted ? (
     writable && (
       <>
@@ -1439,20 +1480,7 @@ function Gallery({
               <strong>{title(item)}</strong>
               {item.tags && <small>Tags · {item.tags}</small>}
               {item.labels && <small>Detected · {item.labels}</small>}
-              {!!item.faces?.length && (
-                <div className="selection-faces">
-                  {item.faces.map((face, i) => (
-                    <button
-                      key={face.faceId ?? i}
-                      onClick={() => show("", "people", face.id)}
-                      title={face.name || "View person"}
-                      aria-label={face.name || "View person"}
-                    >
-                      <Portrait root={root} photo={item} face={face} />
-                    </button>
-                  ))}
-                </div>
-              )}
+              {!!faceMatches?.length && <div>{faceMatches}</div>}
             </>
           )}
           <div className="selection-actions">{actions}</div>
@@ -1518,7 +1546,7 @@ function Gallery({
                   )
               : undefined
           }
-          person={(id) => show("", "people", id)}
+          faces={faceMatches}
           save={writable && !deleted ? (file) => ingest([file]) : undefined}
         >
           {!dialog && feedback}

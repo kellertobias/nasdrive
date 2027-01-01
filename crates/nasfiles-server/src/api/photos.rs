@@ -413,6 +413,11 @@ pub enum Change {
     Analyze {
         path: String,
     },
+    SeparateFace {
+        person: String,
+        face: String,
+        path: String,
+    },
     KeyFace {
         person: String,
         face: String,
@@ -522,6 +527,16 @@ pub async fn change(
             let file = original(&base, &path).await?;
             if !analysis::inspect(&state, user, &root, &path, &file, true).await? {
                 return Err(Status::UNPROCESSABLE_ENTITY);
+            }
+        }
+        Change::SeparateFace { person, face, path } => {
+            registered(&state, user, &root, &path).await?;
+            // Leave face_scan set. A correction must survive later background analysis.
+            let result=sqlx::query("UPDATE photo_faces SET person=$1,label='',key_face=0 WHERE owner_id=$2 AND root_key=$3 AND person=$4 AND face_id=$5 AND path=$6")
+                .bind(uuid::Uuid::new_v4().to_string()).bind(user).bind(&root).bind(person).bind(face).bind(path)
+                .execute(&state.pool).await.map_err(internal)?;
+            if result.rows_affected() != 1 {
+                return Err(Status::NOT_FOUND);
             }
         }
         Change::KeyFace { person, face } => {

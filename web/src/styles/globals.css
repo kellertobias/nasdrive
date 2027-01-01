@@ -471,3 +471,9 @@ time,
     height: 3px;
   }
 }
+
+.folder-tree-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-2) 0;
+}

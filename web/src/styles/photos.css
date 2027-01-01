@@ -50,14 +50,12 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: clamp(238px, 19vw, 296px) 1fr;
+  grid-template-columns: var(--pictures-nav-width) 1fr;
 }
 .photos-layout aside {
   min-width: 0;
   background: var(--color-sidebar-bg);
-  padding: 16px 8px;
-  border-right: 1px solid var(--color-border-muted);
-  overflow: auto;
+  border-right: 1px solid var(--color-border);
 }
 .photos-tile img {
   width: 100%;
@@ -1239,7 +1237,7 @@
   color: var(--color-fg-muted);
 }
 .photos-layout:has(> .picture-selection) {
-  grid-template-columns: clamp(238px, 19vw, 296px) minmax(0, 1fr) clamp(
+  grid-template-columns: var(--pictures-nav-width) minmax(0, 1fr) clamp(
       268px,
       22vw,
       340px
@@ -1317,15 +1315,29 @@
 .selection-actions > button:last-child {
   color: var(--color-danger);
 }
-.selection-faces {
+.face-match {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  margin-block: 4px;
+  font-size: 13px;
 }
-.photos-layout .selection-faces button {
-  width: 44px;
+.photos-layout .face-match button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
   padding: 0;
-  border: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.face-match .portrait {
+  width: 40px;
+  height: 40px;
+}
+.photos-layout .face-match button:last-child:not(:only-child) {
+  flex: none;
+  font-size: 12px;
+  padding: 6px;
 }
 .photos-shell .portrait img {
   position: absolute;
@@ -1440,7 +1452,7 @@
 }
 @media (max-width: 980px) {
   .photos-layout:has(> .picture-selection) {
-    grid-template-columns: clamp(238px, 19vw, 296px) minmax(0, 1fr);
+    grid-template-columns: var(--pictures-nav-width) minmax(0, 1fr);
     position: relative;
   }
   .person-panel {

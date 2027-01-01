@@ -255,6 +255,12 @@ def smoke(directory):
             change("name_person",person=first["id"],name="Test person")
             change("merge_people",person=second["id"],target=first["id"])
             assert {f["name"] for f in faces()}=={"Test person"}
+            change("separate_face", person=first["id"], face=first["faceId"], path=result["path"])
+            corrected = {f["faceId"]:f for f in faces()}
+            assert corrected[second["faceId"]]["name"]=="Test person"
+            separate = corrected[first["faceId"]]
+            assert separate["id"]!=first["id"] and not separate["name"] and not separate["key"]
+            change("separate_face",404,person=first["id"],face=first["faceId"],path=result["path"])
             if os.environ.get("DRIVE_IDLE_TEST"):
                 import sqlite3
                 with sqlite3.connect(directory / "app.db") as db:

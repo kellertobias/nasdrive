@@ -74,7 +74,7 @@ export function PictureViewer({
   close,
   next,
   like,
-  person,
+  faces,
   save,
   disabled,
   children,
@@ -85,7 +85,7 @@ export function PictureViewer({
   close: () => void;
   next: (n: number) => void;
   like?: () => void;
-  person: (id: string) => void;
+  faces: ReactNode;
   save?: (file: File) => Promise<void>;
   disabled: boolean;
   children: ReactNode;
@@ -375,12 +375,7 @@ export function PictureViewer({
           )}
           <h3>People</h3>
           {photo.faces?.length ? (
-            photo.faces.map((f, i) => (
-              <button key={i} onClick={() => person(f.id)}>
-                <Portrait root={root} photo={photo} face={f} />
-                {f.name || "Unnamed person"}
-              </button>
-            ))
+            faces
           ) : (
             <p>{photo.scanned ? "No faces detected" : "Not analyzed"}</p>
           )}
