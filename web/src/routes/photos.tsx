@@ -1,5 +1,6 @@
 import {
   PersonInfo,
+  PersonName,
   PictureDetails,
   PicturePicker,
   type Picker,
@@ -923,29 +924,23 @@ function Gallery({
     canAnalyze ||
     (active && (canShare || writable)) ||
     (writable && (currentPerson || deleted));
-  const personActions = currentPerson && writable && (
-    <>
-      <button
-        disabled={busy}
-        onClick={() =>
-          setDialog({
-            label: "Name person",
-            initial: currentPerson.face.name,
-            submit: (name) => change("name_person", { person, name }),
-          })
-        }
-      >
-        Name person
-      </button>
-      <button disabled={busy} onClick={() => setPicker("portrait")}>
-        Choose key picture
-      </button>
-      {people.length > 1 && (
-        <button disabled={busy} onClick={() => setPicker("merge")}>
-          Merge person
-        </button>
-      )}
-    </>
+  const editableName = currentPerson && (
+    <PersonName
+      key={person}
+      group={currentPerson}
+      busy={busy}
+      rename={
+        writable
+          ? (name) =>
+              void perform(() => change("name_person", { person, name }), true)
+          : undefined
+      }
+    />
+  );
+  const personActions = currentPerson && writable && people.length > 1 && (
+    <button disabled={busy} onClick={() => setPicker("merge")}>
+      Merge person
+    </button>
   );
   const gallery = (
     <div className="photos-layout">
@@ -1007,7 +1002,12 @@ function Gallery({
               </button>
             )}
             <div className="picture-heading">
-              <h1 title={heading}>{heading}</h1>
+              <h1
+                title={heading}
+                aria-label={currentPerson ? heading : undefined}
+              >
+                {editableName || heading}
+              </h1>
               <div className="photos-mobile">
                 <Icon name="chevronDown" size={15} />
                 <select
@@ -1463,6 +1463,7 @@ function Gallery({
           aria-label="Person details"
         >
           <PersonInfo
+            name={editableName}
             root={root}
             group={currentPerson}
             photos={data?.photos ?? []}
@@ -1479,7 +1480,6 @@ function Gallery({
           albums={data?.albums ?? []}
           people={people}
           group={currentPerson}
-          photos={data?.photos ?? []}
           busy={busy}
           feedback={feedback}
           close={() => setPicker(undefined)}
@@ -1489,9 +1489,7 @@ function Gallery({
                 if (create) await change("album", { name: id });
                 await edit("add", { name: id });
                 setNotice("Added to " + id);
-              } else if (picker === "portrait")
-                await change("key_face", { person, face: id });
-              else {
+              } else {
                 await change("merge_people", { person, target: id });
                 show("", "people", id);
               }

@@ -149,3 +149,16 @@ test("key face wins over size and search combines predictions and names", () => 
   assert.equal(peopleIn(photos)[0].photo.path,photos[1].path);
   assert.deepEqual([...dayGroups(photos,undefined,false,"alex soccer").values()],[[photos[1]]]);
 });
+
+test("the shipped web and iOS city list distinguishes Darmstadt from Frankfurt", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const cities = JSON.parse(await readFile(new URL("../src/lib/cities.json", import.meta.url), "utf8"));
+  const at = (path,GPSLatitude,GPSLongitude) => ({path,exif:{GPSLatitude,GPSLongitude}});
+  const groups = groupLocations([
+    at("centre",49.872,8.65), at("east",49.876,8.668), at("south",49.82,8.65),
+    at("frankfurt",50.11,8.68), at("airport",50.04,8.56)
+  ],cities);
+  assert.deepEqual(groups.map(g => [g.label,[...g.paths]]), [
+    ["Darmstadt",["centre","east","south"]],["Frankfurt",["frankfurt","airport"]]
+  ]);
+});

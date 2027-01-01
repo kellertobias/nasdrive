@@ -1458,3 +1458,35 @@
     box-shadow: var(--shadow-xl);
   }
 }
+.person-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.person-name > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.photos-layout .person-name button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: none;
+  color: var(--color-fg-muted);
+  background: transparent;
+}
+@media (hover: hover) {
+  .photos-layout .person-name:not(:hover):not(:focus-within) button {
+    opacity: 0;
+  }
+}
+.photos-shell .person-name-input {
+  width: min(190px, 100%);
+  height: 32px;
+  padding: 2px 6px;
+  border-color: var(--color-accent);
+}

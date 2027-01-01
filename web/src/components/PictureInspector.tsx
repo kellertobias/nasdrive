@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   mediaKinds,
   movie,
-  title,
   type Photo,
   type Album,
   type peopleIn,
@@ -77,15 +76,83 @@ export function PictureDetails({
   );
 }
 
+export function PersonName({
+  group,
+  rename,
+  busy,
+}: {
+  group: Person;
+  rename?: (name: string) => void;
+  busy: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (!rename) return <>{group.label}</>;
+  if (editing)
+    return (
+      <input
+        className="person-name-input"
+        aria-label="Person name"
+        autoFocus
+        defaultValue={group.face.name}
+        placeholder={group.label}
+        maxLength={120}
+        onFocus={(event) => event.currentTarget.select()}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.currentTarget.value = group.face.name;
+            event.currentTarget.blur();
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={(event) => {
+          const name = event.currentTarget.value.trim();
+          setEditing(false);
+          if (name !== group.face.name) rename(name);
+        }}
+      />
+    );
+  return (
+    <span className="person-name">
+      <span>{group.label}</span>
+      <button
+        disabled={busy}
+        type="button"
+        aria-label="Edit person name"
+        title="Edit name"
+        onClick={() => setEditing(true)}
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4 16 16.8 3.2a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8 20l-5 1zM14.5 5.5l4 4" />
+        </svg>
+      </button>
+    </span>
+  );
+}
+
 export function PersonInfo({
   root,
   group,
   photos,
+  name,
   children,
 }: {
   root: string;
   group: Person;
   photos: Photo[];
+  name: ReactNode;
   children: ReactNode;
 }) {
   const years = new Map<string, number>();
@@ -98,7 +165,7 @@ export function PersonInfo({
   return (
     <div className="person-info">
       <Portrait root={root} {...group} />
-      <strong>{group.label}</strong>
+      <strong>{name}</strong>
       <small>
         {group.count.toLocaleString()} {group.count === 1 ? "item" : "items"}
       </small>
@@ -117,14 +184,13 @@ export function PersonInfo({
   );
 }
 
-export type Picker = "album" | "merge" | "portrait";
+export type Picker = "album" | "merge";
 export function PicturePicker({
   mode,
   root,
   albums,
   people,
   group,
-  photos,
   busy,
   close,
   choose,
@@ -135,7 +201,6 @@ export function PicturePicker({
   albums: Album[];
   people: Person[];
   group?: Person;
-  photos: Photo[];
   busy: boolean;
   close: () => void;
   choose: (id: string, create?: boolean) => void;
@@ -155,9 +220,7 @@ export function PicturePicker({
     ? "New album"
     : album
       ? "Add to album"
-      : mode === "merge"
-        ? "Merge person"
-        : "Choose key picture";
+      : "Merge person";
   const matches = (value: string) =>
     value.toLowerCase().includes(query.trim().toLowerCase());
   return (
@@ -238,13 +301,7 @@ export function PicturePicker({
           <input
             type="search"
             aria-label="Search choices"
-            placeholder={
-              album
-                ? "Search albums"
-                : mode === "merge"
-                  ? "Search people"
-                  : "Search by date or filename"
-            }
+            placeholder={album ? "Search albums" : "Search people"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -285,36 +342,17 @@ export function PicturePicker({
                       </button>
                     );
                   })
-              : mode === "merge"
-                ? people
-                    .filter(
-                      (g) => g.face.id !== group?.face.id && matches(g.label),
-                    )
-                    .map((g) => (
-                      <button key={g.face.id} onClick={() => setTarget(g)}>
-                        <Portrait root={root} {...g} />
-                        {g.label}
-                        <small>{g.count}</small>
-                      </button>
-                    ))
-                : photos
-                    .filter((p) => matches(title(p) + " " + captureTime(p)))
-                    .flatMap(
-                      (photo) =>
-                        photo.faces
-                          ?.filter((f) => f.id === group?.face.id && f.faceId)
-                          .map((face) => (
-                            <button
-                              key={face.faceId}
-                              disabled={busy}
-                              onClick={() => choose(face.faceId!)}
-                            >
-                              <Portrait root={root} photo={photo} face={face} />
-                              {title(photo)}
-                              <small>{captureTime(photo).slice(0, 10)}</small>
-                            </button>
-                          )) ?? [],
-                    )}
+              : people
+                  .filter(
+                    (g) => g.face.id !== group?.face.id && matches(g.label),
+                  )
+                  .map((g) => (
+                    <button key={g.face.id} onClick={() => setTarget(g)}>
+                      <Portrait root={root} {...g} />
+                      {g.label}
+                      <small>{g.count}</small>
+                    </button>
+                  ))}
           </div>
         </>
       )}
