@@ -1,3 +1,10 @@
+## [1.9.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.8.0...v1.9.0) (2027-01-01)
+
+### Features
+
+* automatically import media from each Pictures library's _import folder ([947ecec](https://git.tokenet.de/opensource/nasfiles/commit/947ecec21ecfffa2b80a9cdbba452efbe6847ffe))
+* virtualize the Pictures timeline and flip the month as you scroll ([a0df89f](https://git.tokenet.de/opensource/nasfiles/commit/a0df89f52f5765f9f00a62a941729071df131c58))
+
 ## [1.8.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.7.0...v1.8.0) (2027-01-01)
 
 ### Features
