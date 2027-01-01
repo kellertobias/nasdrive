@@ -1,3 +1,9 @@
+## [1.7.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.6.0...v1.7.0) (2027-01-01)
+
+### Features
+
+* filter Pictures by camera, screenshot, export and RAW type ([afdc52b](https://git.tokenet.de/opensource/nasfiles/commit/afdc52b44b832e0c5c387368f42c34467eadefcc))
+
 ## [1.6.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.5.0...v1.6.0) (2026-12-31)
 
 ### Features
