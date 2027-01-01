@@ -343,6 +343,11 @@ async function run() {
       const cityLink = nav.getByRole("group",{name:"Cities"}).getByRole("link").first();
       const city = await cityLink.getAttribute("title");
       assert.ok(city && city !== "Other locations");
+      const topCities = page.getByRole("region", {name: "Top cities"});
+      await topCities.getByRole("button", {name: city + " 1 item"}).click();
+      await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
+      await button("Open faces.jpg").waitFor();
+      await button("All locations").click();
       await cityLink.click();
       await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
       await page.locator(".picture-map canvas").waitFor();

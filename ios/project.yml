@@ -17,7 +17,11 @@ targets:
   NASDrive:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources:
+      - App
+      - Shared
+      - path: ../web/src/lib/cities.json
+        buildPhase: resources
     dependencies:
       - target: DriveFiles
     settings:

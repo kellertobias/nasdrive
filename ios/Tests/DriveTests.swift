@@ -5,6 +5,26 @@ import XCTest
 @testable import NASDrive
 
 final class DriveTests: XCTestCase {
+    func testTopCitiesWeightEachCapture() throws {
+        func pictures(_ city: String, _ lat: Double, _ lon: Double, _ date: String, _ count: Int) throws -> [Picture] {
+            try (0..<count).map { index in
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "path": "\(city)/\(index).jpg", "name": "", "tags": "", "captured": date,
+                    "favorite": false, "exif": ["GPSLatitude": lat, "GPSLongitude": lon],
+                ])
+                return try JSONDecoder().decode(Picture.self, from: data)
+            }
+        }
+        let berlin = try pictures("Berlin", 52.524, 13.4, "2016-03-03", 200)
+        let frankfurt = try pictures("Frankfurt", 50.1, 8.675, "2026-02-24", 10)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-03T00:00:00Z"))
+        let ranked = PictureCity.ranked(berlin + frankfurt, now: now)
+        XCTAssertEqual(ranked.map(\.name), ["Frankfurt", "Berlin"])
+        XCTAssertEqual(ranked.map { $0.paths.count }, [10, 200])
+        XCTAssertEqual(try XCTUnwrap(ranked.first?.score), 10)
+        XCTAssertEqual(try XCTUnwrap(ranked.last?.score), 200 * pow(0.95, 120), accuracy: 1e-10)
+    }
+
     func testMapCoordinates() throws {
         func picture(_ exif: [String: Any]) throws -> Picture {
             let data = try JSONSerialization.data(withJSONObject: [

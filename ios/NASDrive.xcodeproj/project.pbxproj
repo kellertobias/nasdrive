@@ -19,6 +19,8 @@
 		5EE14856808736001EA15F05 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
 		AD0477D535FB7DFD2F29533F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 50A1513FDEA6EFAA81A4C58F /* PrivacyInfo.xcprivacy */; };
 		B1818881DEC54BF96F996DDD /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0861131385A05C4940E7B2A3 /* Drive.swift */; };
+		D4B403D38346B794CA896950 /* cities.json in Resources */ = {isa = PBXBuildFile; fileRef = A8FCF500B68B41C0B4491D06 /* cities.json */; };
+		EB08077B967EFFBA2680802D /* PictureCities.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF83BE337BD6B4C0564E9FED /* PictureCities.swift */; };
 		F021F91AD161AADE75844032 /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ABD28803B7F9AD54EB21A23 /* Browser.swift */; };
 /* End PBXBuildFile section */
 
@@ -63,11 +65,13 @@
 		82DE79F019A09796FE5C868B /* Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Photos.swift; sourceTree = "<group>"; };
 		82E605400B6F2A20F4E376AA /* PhotoImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoImport.swift; sourceTree = "<group>"; };
 		98550E936B0044825227C1DA /* DriveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveApp.swift; sourceTree = "<group>"; };
+		A8FCF500B68B41C0B4491D06 /* cities.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = cities.json; sourceTree = "<group>"; };
 		AC8619EB54937FB135B92708 /* DriveTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DriveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AD312F2CEDA6380CFAB7E1FB /* Provider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Provider.swift; sourceTree = "<group>"; };
 		AD962302A4C6C0BA2C447416 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B8A46D1BE9474620AEB83CBE /* NASDrive.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NASDrive.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C604E0BD155A734A424C2784 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		FF83BE337BD6B4C0564E9FED /* PictureCities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureCities.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -75,6 +79,7 @@
 			isa = PBXGroup;
 			children = (
 				DB5B13680BB4B7FE6C1CC7FF /* App */,
+				1F89A855F3BE98542DE582C0 /* lib */,
 				A38F81C9004E9354D9CE2DBC /* Provider */,
 				07E23735ABFD2D21CD895AE5 /* Shared */,
 				11AC7D3918EE979F8A3686EF /* Tests */,
@@ -98,6 +103,15 @@
 				6A62F65C51822858D7364F3E /* DriveTests.swift */,
 			);
 			path = Tests;
+			sourceTree = "<group>";
+		};
+		1F89A855F3BE98542DE582C0 /* lib */ = {
+			isa = PBXGroup;
+			children = (
+				A8FCF500B68B41C0B4491D06 /* cities.json */,
+			);
+			name = lib;
+			path = ../web/src/lib;
 			sourceTree = "<group>";
 		};
 		2C8896DAEDDF4EA4184DF6E1 /* Products */ = {
@@ -127,6 +141,7 @@
 				98550E936B0044825227C1DA /* DriveApp.swift */,
 				C604E0BD155A734A424C2784 /* Info.plist */,
 				82DE79F019A09796FE5C868B /* Photos.swift */,
+				FF83BE337BD6B4C0564E9FED /* PictureCities.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -238,6 +253,7 @@
 			files = (
 				143532EA1F61FAD71D18B75B /* Assets.xcassets in Resources */,
 				5EE14856808736001EA15F05 /* PrivacyInfo.xcprivacy in Resources */,
+				D4B403D38346B794CA896950 /* cities.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -269,6 +285,7 @@
 				31397F17AD8E19CDC061588E /* DriveApp.swift in Sources */,
 				585DDA59ECEB7B4A30B9B6EB /* PhotoImport.swift in Sources */,
 				3BE7C33831AF931EDCE3DF92 /* Photos.swift in Sources */,
+				EB08077B967EFFBA2680802D /* PictureCities.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

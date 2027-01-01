@@ -339,6 +339,47 @@ private struct PickedMovie: Transferable {
     }
 }
 
+private struct TopCities: View {
+    let items: [Picture]
+    let choose: (PictureCity) -> Void
+    @State private var ranked: [PictureCity] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !ranked.isEmpty {
+                Text("Top cities").font(.headline).padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(ranked) { city in
+                            Button { choose(city) } label: {
+                                HStack(spacing: 10) {
+                                    Tile(picture: city.cover)
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading) {
+                                        Text(city.name).fontWeight(.semibold)
+                                        Text(city.paths.count == 1 ? "1 item" : "\(city.paths.count) items")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }.padding(.trailing, 8)
+                                }
+                                .padding(6)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal)
+                }
+            }
+        }
+        .task(id: items.map(\.path)) {
+            let task = Task.detached(priority: .userInitiated) { [items] in PictureCity.ranked(items) }
+            let result = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: { task.cancel() }
+            if !Task.isCancelled { ranked = result }
+        }
+    }
+}
+
 struct PhotosView: View {
     @EnvironmentObject var model: Library
     @State private var picking = false
@@ -346,6 +387,7 @@ struct PhotosView: View {
     @State private var album = ""
     @State private var section: PictureSection
     @State private var person = ""
+    @State private var selectedCity: PictureCity?
     @State private var mergeTarget: PhotoFace?
     @State private var information: Picture?
     @State private var editing: Picture?
@@ -399,6 +441,7 @@ struct PhotosView: View {
             if hiddenKinds.contains(pic.pictureKind) { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
+            if let selectedCity, !selectedCity.paths.contains(pic.path) { return false }
             if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
                 return false
             }
@@ -416,6 +459,7 @@ struct PhotosView: View {
         album = next
         section = next.isEmpty ? view : .albums
         person = ""
+        selectedCity = nil
         selected = []
         selecting = false
         focused = ""
@@ -680,10 +724,10 @@ struct PhotosView: View {
         return result
     }
     private var selectedPerson: PersonGroup? { person.isEmpty ? nil : people.first { $0.id == person } }
-    @ViewBuilder private var collections: some View {
+    @ViewBuilder private func collections(_ items: [Picture]) -> some View {
         if section == .map {
             Map(initialPosition: .automatic) {
-                ForEach(pictures) { picture in
+                ForEach(items) { picture in
                     if let point = picture.location {
                         Annotation(picture.name, coordinate: point) {
                             Button {
@@ -698,9 +742,21 @@ struct PhotosView: View {
             }
             .mapStyle(.standard)
             .mapControls { MapCompass() }
+            .id(selectedCity?.id)
             .frame(height: 330)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .padding()
+            if selectedCity != nil {
+                Button("All locations", systemImage: "chevron.left") {
+                    selectedCity = nil
+                    selected = []
+                }
+            } else if !items.isEmpty {
+                TopCities(items: items) { city in
+                    selectedCity = city
+                    selected = []
+                }
+            }
         }
         if section == .albums && album.isEmpty {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))]) {
@@ -814,7 +870,7 @@ struct PhotosView: View {
         }
         return ScrollView {
             albumStrip
-            collections
+            collections(items)
             if model.importing || model.syncing || model.updatingPhotos {
                 HStack {
                     ProgressView()
@@ -930,7 +986,7 @@ struct PhotosView: View {
                 gallery
             }
         }
-        .navigationTitle(current?.name ?? selectedPerson?.label ?? section.rawValue)
+        .navigationTitle(current?.name ?? selectedCity?.name ?? selectedPerson?.label ?? section.rawValue)
         .onAppear {
             if startAlbum && !didPrompt && model.photoRoot != "" && album.isEmpty && writable {
                 didPrompt = true

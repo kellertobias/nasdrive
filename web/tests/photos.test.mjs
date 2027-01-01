@@ -81,6 +81,33 @@ test("merged faces in a single frame count as one picture", () => {
 });
 
 import { groupLocations, pictureUrl } from "../src/lib/photos.ts";
+import { rankCities } from "../src/lib/pictureCities.ts";
+test("top cities weight every visible capture by 95% per completed month", () => {
+  const now = new Date("2026-03-03T14:00:00Z");
+  const berlin = Array.from({length: 200}, (_, i) => ({path: "a" + i, captured: "2016-03-03"}));
+  const frankfurt = Array.from({length: 10}, (_, i) => ({path: "b" + i, captured: "2026-02-24"}));
+  const groups = [
+    {id: "a", label: "Berlin", paths: new Set(berlin.map(p => p.path))},
+    {id: "b", label: "Frankfurt", paths: new Set(frankfurt.map(p => p.path))},
+    {id: "other", label: "Other locations", paths: new Set(["remote"])},
+  ];
+  const ranked = rankCities(groups, [...berlin, ...frankfurt, {path: "remote", captured: "2026-03-03"}], now);
+  assert.deepEqual(ranked.map(c => [c.label, c.count]), [["Frankfurt", 10], ["Berlin", 200]]);
+  assert.ok(Math.abs(ranked[1].score - 200 * 0.95 ** 120) < 1e-10);
+  assert.equal(ranked[0].score, 10);
+  assert.equal(rankCities(groups, [berlin[0]], now).length, 1);
+});
+test("city scores combine ages, use the library date, and never boost future items", () => {
+  const photos = [
+    {path: "Pictures/2026/01/31/a.png", captured: ""},
+    {path: "b.mp4", captured: "2026-02-12"},
+    {path: "c.jpg", captured: "2030-01-15"},
+  ];
+  const groups = [{id: "one", label: "One", paths: new Set(photos.map(p => p.path))}];
+  const [city] = rankCities(groups, photos, new Date("2026-02-28T00:00:00Z"));
+  assert.equal(city.score, 2.95);
+  assert.equal(city.cover, "c.jpg");
+});
 test("city navigation groups nearby coordinates, including across the date line", () => {
   const geo = (path, GPSLatitude, GPSLongitude) => ({path,exif:{GPSLatitude,GPSLongitude}});
   const groups = groupLocations(

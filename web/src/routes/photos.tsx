@@ -47,6 +47,7 @@ import {
   type Photo,
 } from "../lib/photos";
 import { PicturesNav } from "../components/PicturesNav";
+import { rankCities } from "../lib/pictureCities";
 import { FolderTree } from "../components/FolderTree";
 import { PictureViewer, Portrait } from "../components/PictureViewer";
 import type { UserInfo } from "../api/client";
@@ -298,7 +299,7 @@ function Gallery({
     () => (section === "people" ? peopleIn(data?.photos || []) : []),
     [data, section],
   );
-  const cities = useCityGroups(data?.photos, !!city);
+  const cities = useCityGroups(data?.photos, section === "map");
   const currentCity = cities.groups.find((group) => group.id === city);
   const currentPerson = people.find((p) => p.face.id === person);
   const albums = section === "albums" && !active,
@@ -349,6 +350,10 @@ function Gallery({
     search,
     hidden,
   ]);
+  const topCities = useMemo(
+    () => section === "map" && !city ? rankCities(cities.groups, visible) : [],
+    [section, city, cities.groups, visible],
+  );
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
   const openMarker = useCallback(
     (photo: Photo) => setViewer(photo.path),
@@ -423,7 +428,7 @@ function Gallery({
     setCity(view === "map" ? id : "");
     setAlbum(name);
     setSelected([]);
-    setSearch("");
+    if (section !== "map" || view !== "map") setSearch("");
     setViewer("");
     const main = scroller.current;
     if (main) main.scrollTop = view === "pictures" ? main.scrollHeight : 0;
@@ -1115,11 +1120,27 @@ function Gallery({
             </span>
           </div>
         )}
-        {section === "map" && !isLoading && !cities.loading && (
+        {section === "map" && !isLoading && !(city && cities.loading) && (
           <div>
             <Suspense fallback={<p>Loading map…</p>}>
               <PictureMap photos={visible} open={openMarker} />
             </Suspense>
+            {topCities.length > 0 && (
+              <section className="picture-cities" aria-label="Top cities">
+                <h2 title="Each item counts 5% less per month since capture">Top cities</h2>
+                <div>
+                  {topCities.map((place) => (
+                    <button key={place.id} onClick={() => show("", "map", place.id)}>
+                      <span>
+                        <Thumb key={place.cover} root={root} path={place.cover} width={160} />
+                      </span>
+                      <strong>{place.label}</strong>
+                      <small>{place.count} {place.count === 1 ? "item" : "items"}</small>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
         {peopleIndex && !isLoading && (
