@@ -1,3 +1,9 @@
+## [1.11.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.10.0...v1.11.0) (2027-01-01)
+
+### Features
+
+* scan Pictures inbox subfolders on demand and defer active transfers ([e56cda8](https://git.tokenet.de/opensource/nasfiles/commit/e56cda8f63ea396fc00ec086245f8e63a3c19b5f))
+
 ## [1.10.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.9.0...v1.10.0) (2027-01-01)
 
 ### Features
