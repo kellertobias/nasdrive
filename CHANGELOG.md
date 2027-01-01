@@ -1,3 +1,9 @@
+## [1.14.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.13.0...v1.14.0) (2027-01-01)
+
+### Features
+
+* import M4V and recover HEIC, RAW and panoramic previews ([0ca3aff](https://git.tokenet.de/opensource/nasfiles/commit/0ca3aff5ef053fb7293f7fb532844ee3565de221))
+
 ## [1.13.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.12.0...v1.13.0) (2027-01-01)
 
 ### Features
