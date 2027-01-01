@@ -1,3 +1,15 @@
+## [1.10.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.9.0...v1.10.0) (2027-01-01)
+
+### Features
+
+* cluster map previews and open locations in a dedicated gallery ([537650c](https://git.tokenet.de/opensource/nasfiles/commit/537650ce4397d20e7167486295a41b2da15ff511))
+* rank cities below Pictures maps by recency-weighted photo and video counts ([e3569cf](https://git.tokenet.de/opensource/nasfiles/commit/e3569cfe15b98edb8df7355436730272db6e522a))
+* show Pictures maps without pins and add OpenStreetMap street detail ([9524a52](https://git.tokenet.de/opensource/nasfiles/commit/9524a52b11b8801305a01d8b7419a043fc08b9f0))
+
+### Bug Fixes
+
+* remove verified Pictures inbox imports and retain failed files ([5dedb0b](https://git.tokenet.de/opensource/nasfiles/commit/5dedb0b08b8c3d8c16bd4996c3175a0d28793d9d))
+
 ## [1.9.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.8.0...v1.9.0) (2027-01-01)
 
 ### Features
