@@ -1,3 +1,9 @@
+import { PictureTimeline } from "../components/PictureTimeline";
+import {
+  captureTime,
+  oldestFirst,
+  type PhotoGroup,
+} from "../lib/pictureTimeline";
 import { PictureImport } from "../components/PictureImport";
 import { PictureTypeFilter } from "../components/PictureTypeFilter";
 import { getExternalDropFiles, hasExternalFileDrag } from "../lib/fileDrag";
@@ -194,45 +200,17 @@ function Gallery({
   );
   const favorites = section === "favorites",
     deleted = section === "deleted";
-  const scroller = useRef<HTMLElement>(null),
-    sentinel = useRef<HTMLButtonElement>(null);
-  const dateBubble = useRef<HTMLOutputElement>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const scroller = useRef<HTMLElement>(null);
+  const [monthHost, setMonthHost] = useState<HTMLDivElement | null>(null);
   function closeMenus() {
     document.getElementById("picture-types")?.hidePopover?.();
     document.getElementById("picture-options")?.hidePopover?.();
-  }
-  function scrolling(e: React.UIEvent<HTMLElement>) {
-    const el = e.currentTarget,
-      rect = el.getBoundingClientRect();
-    const progress =
-      el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight);
-    const months = Array.from(
-      el.querySelectorAll<HTMLElement>("section[data-month]"),
-    );
-    const closest =
-      months.find(
-        (s) =>
-          s.getBoundingClientRect().bottom >= rect.top + rect.height * progress,
-      ) ?? months.at(-1);
-    const bubble = dateBubble.current;
-    if (closest && bubble) {
-      bubble.hidden = false;
-      bubble.textContent = closest.dataset.month!;
-      bubble.style.top = rect.top + 20 + progress * (rect.height - 68) + "px";
-      clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => {
-        bubble.hidden = true;
-      }, 900);
-    }
   }
   const [override, setOverride] = useState<MediaKind[]>();
   function changeFilter(hidden?: MediaKind[]) {
     setOverride(hidden);
     setSelected([]);
     setViewer("");
-    setPage(120);
   }
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -316,20 +294,29 @@ function Gallery({
     refetchInterval: busy || dialog || viewer ? false : 60000,
   });
   const active = data?.albums.find((a) => a.name === album);
-  const people = useMemo(() => peopleIn(data?.photos || []), [data]);
+  const people = useMemo(
+    () => (section === "people" ? peopleIn(data?.photos || []) : []),
+    [data, section],
+  );
   const cities = useCityGroups(data?.photos, !!city);
   const currentCity = cities.groups.find((group) => group.id === city);
   const currentPerson = people.find((p) => p.face.id === person);
   const albums = section === "albums" && !active,
     peopleIndex = section === "people" && !person;
   const duplicate = section === "duplicates";
-  const groups = useMemo(() => duplicateGroups(data?.photos || []), [data]);
-  const feed = useMemo(() => {
+  const groups = useMemo(
+    () => (duplicate ? duplicateGroups(data?.photos || []) : []),
+    [data, duplicate],
+  );
+  const visible = useMemo(() => {
+    if (albums || peopleIndex) return [];
     let items = deleted
       ? (data?.deleted ?? [])
       : duplicate
         ? groups.flat()
         : (data?.photos ?? []);
+    if (section === "pictures" && !hidden.length && !search.trim())
+      return items.slice().sort(oldestFirst);
     if (hidden.length)
       items = items.filter((p) => !hidden.includes(mediaKind(p)));
     if (section === "map")
@@ -345,8 +332,10 @@ function Gallery({
       const paths = new Set(filtered.map((p) => p.path));
       return items.filter((p) => paths.has(p.path));
     }
-    return filtered;
+    return section === "pictures" ? filtered.sort(oldestFirst) : filtered;
   }, [
+    albums,
+    peopleIndex,
     active,
     data,
     deleted,
@@ -360,12 +349,12 @@ function Gallery({
     search,
     hidden,
   ]);
-  const visible = useMemo(
-    () => (albums || peopleIndex ? [] : feed),
-    [albums, peopleIndex, feed],
+  const selectedPaths = useMemo(() => new Set(selected), [selected]);
+  const openMarker = useCallback(
+    (photo: Photo) => setViewer(photo.path),
+    [setViewer],
   );
-  const openMarker = useCallback((photo: Photo) => setViewer(photo.path), []);
-  const index = visible.findIndex((p) => p.path === viewer);
+  const index = viewer ? visible.findIndex((p) => p.path === viewer) : -1;
   const focus = visible[index];
   const targets = focus ? [focus.path] : selected;
   const sourceList = useQuery({
@@ -383,50 +372,42 @@ function Gallery({
   const saved = settings?.sources?.some(
     (s) => s.root === sourceRoot && s.path === source,
   );
-  const [page, setPage] = useState(120);
-  const pages = useMemo(() => {
-    const result = new Map<string, Photo[]>();
+  const timeline = useMemo(() => {
     const labels = new Map<string, string>();
-    if (duplicate)
-      groups.forEach((g, i) =>
-        g.forEach((p) =>
-          labels.set(
-            p.path,
-            (g.every((t) => t.checksum === p.checksum)
-              ? "Exact matches"
-              : "Similar pictures") +
-              " · " +
-              (i + 1),
-          ),
-        ),
-      );
-    for (const p of visible.slice(0, page)) {
+    groups.forEach((g, i) => {
+      const match = g.every((t) => t.checksum === g[0].checksum)
+        ? "Exact matches"
+        : "Similar pictures";
+      for (const p of g) labels.set(p.path, match + " · " + (i + 1));
+    });
+    const result = new Map<string, PhotoGroup>();
+    for (const p of visible) {
+      const removed = deleted ? new Date(p.deletedAt) : null;
       const key = duplicate
         ? labels.get(p.path)!
-        : deleted
-          ? new Date(p.deletedAt).toLocaleDateString(undefined, {
-              month: "long",
-              year: "numeric",
-            })
-          : monthTitle(p.path);
-      const items = result.get(key) ?? [];
-      items.push(p);
-      result.set(key, items);
+        : removed
+          ? removed.getFullYear() +
+            "-" +
+            String(removed.getMonth() + 1).padStart(2, "0")
+          : (section === "pictures"
+              ? captureTime(p)
+              : p.path.replace(/^Pictures\//, "")
+            ).slice(0, 7);
+      let group = result.get(key);
+      if (!group) {
+        const label = duplicate ? key : monthTitle(key);
+        group = {
+          label,
+          short: section === "pictures" ? monthTitle(key, "short") : label,
+          compact: key.slice(5, 7) + "/" + key.slice(2, 4),
+          items: [],
+        };
+        result.set(key, group);
+      }
+      group.items.push(p);
     }
-    return result;
-  }, [page, visible, duplicate, deleted, groups]);
-  useEffect(() => {
-    const button = sentinel.current;
-    if (!button) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) setPage((n) => n + 120);
-      },
-      { root: scroller.current, rootMargin: "600px" },
-    );
-    observer.observe(button);
-    return () => observer.disconnect();
-  }, [page, visible]);
+    return [...result.values()];
+  }, [visible, duplicate, deleted, groups, section]);
   function show(
     name = "",
     view: Section = name ? "albums" : "pictures",
@@ -444,9 +425,8 @@ function Gallery({
     setSelected([]);
     setSearch("");
     setViewer("");
-    setPage(120);
-    if (dateBubble.current) dateBubble.current.hidden = true;
-    scroller.current?.scrollTo(0, 0);
+    const main = scroller.current;
+    if (main) main.scrollTop = view === "pictures" ? main.scrollHeight : 0;
     history.replaceState(history.state, "", pictureUrl(view, name || id));
   }
   function next(offset: number) {
@@ -864,10 +844,6 @@ function Gallery({
       </Sidebar>
       <main
         ref={scroller}
-        onScroll={(e) => {
-          closeMenus();
-          scrolling(e);
-        }}
         className={drag && canDrop ? "drag" : ""}
         onDragOver={(e) => {
           if (!hasExternalFileDrag(e.dataTransfer)) return;
@@ -891,224 +867,234 @@ function Gallery({
           if (canDrop) {
             const files = getExternalDropFiles(e.dataTransfer);
             if (files.length) {
-              e.currentTarget.scrollTo(0, 0);
+              if (section !== "pictures") e.currentTarget.scrollTo(0, 0);
               void ingest(files);
             }
           }
         }}
       >
-        <div className="picture-toolbar">
-          {parent && (
-            <button
-              className="picture-back"
-              aria-label={parent}
-              title={parent}
-              onClick={() => show("", section)}
-            >
-              <Icon name="arrowLeft" />
-            </button>
-          )}
-          <div className="picture-heading">
-            <h1 title={heading}>{heading}</h1>
-            <div className="photos-mobile">
-              <Icon name="chevronDown" size={15} />
-              <select
-                aria-label="Switch Pictures view"
-                value={
-                  active
-                    ? "album:" + active.name
-                    : person || city
-                      ? "current"
-                      : section
-                }
-                onChange={(event) => {
-                  const v = event.target.value;
-                  if (v === "new") newAlbum();
-                  else if (v.startsWith("album:")) show(v.slice(6));
-                  else show("", v as Section);
-                }}
+        <div className="picture-header">
+          <div className="picture-toolbar">
+            {parent && (
+              <button
+                className="picture-back"
+                aria-label={parent}
+                title={parent}
+                onClick={() => show("", section)}
               >
-                {(person || city) && (
-                  <option value="current" disabled>
-                    {heading}
-                  </option>
-                )}
-                <option value="pictures">Pictures</option>
-                {sections.map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-                {writable && (
-                  <option value="new" disabled={busy}>
-                    New album…
-                  </option>
-                )}
-                {data?.albums.map((a) => (
-                  <option key={a.name} value={"album:" + a.name}>
-                    {a.name} ({a.paths.length})
-                  </option>
-                ))}
-              </select>
+                <Icon name="arrowLeft" />
+              </button>
+            )}
+            <div className="picture-heading">
+              <h1 title={heading}>{heading}</h1>
+              <div className="photos-mobile">
+                <Icon name="chevronDown" size={15} />
+                <select
+                  aria-label="Switch Pictures view"
+                  value={
+                    active
+                      ? "album:" + active.name
+                      : person || city
+                        ? "current"
+                        : section
+                  }
+                  onChange={(event) => {
+                    const v = event.target.value;
+                    if (v === "new") newAlbum();
+                    else if (v.startsWith("album:")) show(v.slice(6));
+                    else show("", v as Section);
+                  }}
+                >
+                  {(person || city) && (
+                    <option value="current" disabled>
+                      {heading}
+                    </option>
+                  )}
+                  <option value="pictures">Pictures</option>
+                  {sections.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                  {writable && (
+                    <option value="new" disabled={busy}>
+                      New album…
+                    </option>
+                  )}
+                  {data?.albums.map((a) => (
+                    <option key={a.name} value={"album:" + a.name}>
+                      {a.name} ({a.paths.length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {section === "pictures" && (
+              <div ref={setMonthHost} className="month-slot" />
+            )}
+            {!!visible.length && (
+              <span className="picture-count">
+                {visible.length} {visible.length === 1 ? "item" : "items"}
+              </span>
+            )}
+            <div className="picture-actions" data-empty={emptyLibrary}>
+              {!albums && !peopleIndex && (
+                <PictureTypeFilter
+                  root={root}
+                  hidden={hidden}
+                  defaults={defaults}
+                  change={changeFilter}
+                  analyze={needsAnalysis && !busy ? analyze : undefined}
+                />
+              )}
+              {writable && !deleted && (
+                <PictureImport
+                  album={active?.name}
+                  busy={busy}
+                  empty={emptyLibrary}
+                  upload={(files) => void ingest(files)}
+                  browse={() => openSource(root, "")}
+                />
+              )}
+              {hasOptions && (
+                <PictureOptions>
+                  {!!visible.length && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        setSelected(
+                          selected.length ? [] : visible.map((p) => p.path),
+                        )
+                      }
+                    >
+                      {selected.length ? "Clear selection" : "Select all"}
+                    </button>
+                  )}
+                  {active && canShare && (
+                    <button
+                      onClick={() =>
+                        setSharing({ album: true, path: active.name })
+                      }
+                    >
+                      <Icon name="share2" />
+                      Share album
+                    </button>
+                  )}
+                  {canAnalyze && (
+                    <button disabled={busy} onClick={() => void analyze()}>
+                      Analyze existing items
+                    </button>
+                  )}
+                  {currentPerson && writable && (
+                    <>
+                      <button
+                        onClick={() =>
+                          setDialog({
+                            label: "Name person",
+                            initial: currentPerson.face.name,
+                            submit: (name) =>
+                              change("name_person", { person, name }),
+                          })
+                        }
+                      >
+                        Name person
+                      </button>
+                      {people.length > 1 && (
+                        <select
+                          aria-label="Merge with"
+                          value=""
+                          onChange={(e) => {
+                            const target = e.target.value,
+                              group = people.find((g) => g.face.id === target);
+                            if (!group) return;
+                            setDialog({
+                              label: "Merge people",
+                              hint:
+                                "Combine this person with " +
+                                group.label +
+                                "? This cannot be undone.",
+                              submit: async () => {
+                                await change("merge_people", {
+                                  person,
+                                  target,
+                                });
+                                show("", "people", target);
+                              },
+                            });
+                          }}
+                        >
+                          <option value="">Merge with…</option>
+                          {people
+                            .filter((g) => g.face.id !== person)
+                            .map((g) => (
+                              <option key={g.face.id} value={g.face.id}>
+                                {g.label}
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                    </>
+                  )}
+                  {active && writable && (
+                    <>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          setDialog({
+                            label: "Rename album",
+                            initial: album,
+                            submit: async (value) => {
+                              await change("rename", {
+                                name: album,
+                                new_name: value,
+                              });
+                              show(value);
+                            },
+                          })
+                        }
+                      >
+                        Rename album
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          setDialog({
+                            label: "Delete album",
+                            hint:
+                              "Delete “" +
+                              album +
+                              "”? All original files and other albums stay intact.",
+                            submit: async () => {
+                              await change("delete_album", { name: album });
+                              show();
+                            },
+                          })
+                        }
+                      >
+                        Delete album
+                      </button>
+                    </>
+                  )}
+                  {writable && !active && section === "deleted" && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        setDialog({
+                          label: "Clean up missing files",
+                          hint: "Remove entries and album links for originals that cannot be found? Check that the share is mounted first.",
+                          submit: () => change("repair"),
+                        })
+                      }
+                    >
+                      Clean up missing files
+                    </button>
+                  )}
+                </PictureOptions>
+              )}
             </div>
           </div>
-          {!!visible.length && (
-            <span className="picture-count">
-              {visible.length} {visible.length === 1 ? "item" : "items"}
-            </span>
-          )}
-          <div className="picture-actions" data-empty={emptyLibrary}>
-            {!albums && !peopleIndex && (
-              <PictureTypeFilter
-                root={root}
-                hidden={hidden}
-                defaults={defaults}
-                change={changeFilter}
-                analyze={needsAnalysis && !busy ? analyze : undefined}
-              />
-            )}
-            {writable && !deleted && (
-              <PictureImport
-                album={active?.name}
-                busy={busy}
-                empty={emptyLibrary}
-                upload={(files) => void ingest(files)}
-                browse={() => openSource(root, "")}
-              />
-            )}
-            {hasOptions && (
-              <PictureOptions>
-                {!!visible.length && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      setSelected(
-                        selected.length ? [] : visible.map((p) => p.path),
-                      )
-                    }
-                  >
-                    {selected.length ? "Clear selection" : "Select all"}
-                  </button>
-                )}
-                {active && canShare && (
-                  <button
-                    onClick={() =>
-                      setSharing({ album: true, path: active.name })
-                    }
-                  >
-                    <Icon name="share2" />
-                    Share album
-                  </button>
-                )}
-                {canAnalyze && (
-                  <button disabled={busy} onClick={() => void analyze()}>
-                    Analyze existing items
-                  </button>
-                )}
-                {currentPerson && writable && (
-                  <>
-                    <button
-                      onClick={() =>
-                        setDialog({
-                          label: "Name person",
-                          initial: currentPerson.face.name,
-                          submit: (name) =>
-                            change("name_person", { person, name }),
-                        })
-                      }
-                    >
-                      Name person
-                    </button>
-                    {people.length > 1 && (
-                      <select
-                        aria-label="Merge with"
-                        value=""
-                        onChange={(e) => {
-                          const target = e.target.value,
-                            group = people.find((g) => g.face.id === target);
-                          if (!group) return;
-                          setDialog({
-                            label: "Merge people",
-                            hint:
-                              "Combine this person with " +
-                              group.label +
-                              "? This cannot be undone.",
-                            submit: async () => {
-                              await change("merge_people", { person, target });
-                              show("", "people", target);
-                            },
-                          });
-                        }}
-                      >
-                        <option value="">Merge with…</option>
-                        {people
-                          .filter((g) => g.face.id !== person)
-                          .map((g) => (
-                            <option key={g.face.id} value={g.face.id}>
-                              {g.label}
-                            </option>
-                          ))}
-                      </select>
-                    )}
-                  </>
-                )}
-                {active && writable && (
-                  <>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        setDialog({
-                          label: "Rename album",
-                          initial: album,
-                          submit: async (value) => {
-                            await change("rename", {
-                              name: album,
-                              new_name: value,
-                            });
-                            show(value);
-                          },
-                        })
-                      }
-                    >
-                      Rename album
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        setDialog({
-                          label: "Delete album",
-                          hint:
-                            "Delete “" +
-                            album +
-                            "”? All original files and other albums stay intact.",
-                          submit: async () => {
-                            await change("delete_album", { name: album });
-                            show();
-                          },
-                        })
-                      }
-                    >
-                      Delete album
-                    </button>
-                  </>
-                )}
-                {writable && !active && section === "deleted" && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      setDialog({
-                        label: "Clean up missing files",
-                        hint: "Remove entries and album links for originals that cannot be found? Check that the share is mounted first.",
-                        submit: () => change("repair"),
-                      })
-                    }
-                  >
-                    Clean up missing files
-                  </button>
-                )}
-              </PictureOptions>
-            )}
-          </div>
+          {!dialog && !focus && feedback}
+          {loadError && <p role="alert">{message(loadError)}</p>}
         </div>
         {selected.length > 0 && !focus && (
           <div className="picture-selection">
@@ -1129,12 +1115,12 @@ function Gallery({
             </span>
           </div>
         )}
-        {!dialog && !focus && feedback}
-        {loadError && <p role="alert">{message(loadError)}</p>}
         {section === "map" && visible.length > 0 && (
-          <Suspense fallback={<p>Loading map…</p>}>
-            <PictureMap photos={visible} open={openMarker} />
-          </Suspense>
+          <div>
+            <Suspense fallback={<p>Loading map…</p>}>
+              <PictureMap photos={visible} open={openMarker} />
+            </Suspense>
+          </div>
         )}
         {peopleIndex && !isLoading && (
           <>
@@ -1253,75 +1239,67 @@ function Gallery({
             </div>
           )
         )}
-        {Array.from(pages).map(([date, items]) => {
-          return (
-            <section key={date} data-month={date}>
-              <h2>{date}</h2>
-              <div className="photos-grid">
-                {items.map((p) => (
-                  <article
-                    key={p.path}
-                    className={selected.includes(p.path) ? "chosen" : ""}
+        {timeline.length > 0 && (
+          <PictureTimeline
+            key={JSON.stringify([section, album, person, city, search, hidden])}
+            groups={timeline}
+            latest={section === "pictures"}
+            monthHost={section === "pictures" ? monthHost : null}
+          >
+            {(p) => (
+              <article
+                key={p.path}
+                className={selectedPaths.has(p.path) ? "chosen" : ""}
+              >
+                <button
+                  className="photos-tile"
+                  title={title(p)}
+                  onDoubleClick={() => {
+                    setSelected([]);
+                    setNotice("");
+                    setViewer(p.path);
+                  }}
+                  onClick={(e) => {
+                    if (
+                      !e.detail ||
+                      window.matchMedia("(pointer:coarse)").matches
+                    ) {
+                      if (selected.length) toggle(p.path);
+                      else setViewer(p.path);
+                    } else if (e.detail === 1) toggle(p.path);
+                  }}
+                  aria-label={"Open " + title(p)}
+                >
+                  <Thumb root={root} path={p.path} />
+                  {movie(p.path) && <Icon name="video" />}
+                </button>
+                <input
+                  type="checkbox"
+                  aria-label={"Select " + title(p)}
+                  checked={selectedPaths.has(p.path)}
+                  onChange={() => toggle(p.path)}
+                />
+                {writable && !deleted && (
+                  <button
+                    aria-label={p.favorite ? "Unfavorite" : "Favorite"}
+                    disabled={busy}
+                    className={"photos-heart " + (p.favorite ? "liked" : "")}
+                    onClick={() =>
+                      void perform(() =>
+                        change("favorite", {
+                          path: p.path,
+                          value: !p.favorite,
+                        }),
+                      )
+                    }
                   >
-                    <button
-                      className="photos-tile"
-                      title={title(p)}
-                      onDoubleClick={() => {
-                        setSelected([]);
-                        setNotice("");
-                        setViewer(p.path);
-                      }}
-                      onClick={(e) => {
-                        if (
-                          !e.detail ||
-                          window.matchMedia("(pointer:coarse)").matches
-                        ) {
-                          if (selected.length) toggle(p.path);
-                          else setViewer(p.path);
-                        } else if (e.detail === 1) toggle(p.path);
-                      }}
-                      aria-label={"Open " + title(p)}
-                    >
-                      <Thumb root={root} path={p.path} />
-                      {movie(p.path) && <Icon name="video" />}
-                    </button>
-                    <input
-                      type="checkbox"
-                      aria-label={"Select " + title(p)}
-                      checked={selected.includes(p.path)}
-                      onChange={() => toggle(p.path)}
-                    />
-                    {writable && !deleted && (
-                      <button
-                        aria-label={p.favorite ? "Unfavorite" : "Favorite"}
-                        disabled={busy}
-                        className={
-                          "photos-heart " + (p.favorite ? "liked" : "")
-                        }
-                        onClick={() =>
-                          void perform(() =>
-                            change("favorite", {
-                              path: p.path,
-                              value: !p.favorite,
-                            }),
-                          )
-                        }
-                      >
-                        <Icon name="heart" />
-                      </button>
-                    )}
-                  </article>
-                ))}
-              </div>
-            </section>
-          );
-        })}
-        {visible.length > page && (
-          <button ref={sentinel} onClick={() => setPage(page + 120)}>
-            Show more
-          </button>
+                    <Icon name="heart" />
+                  </button>
+                )}
+              </article>
+            )}
+          </PictureTimeline>
         )}
-        <output className="scroll-date" ref={dateBubble} hidden />
       </main>
       {focus && (
         <PictureViewer
@@ -1607,9 +1585,8 @@ function Gallery({
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                scroller.current?.scrollTo(0, 0);
+                if (section !== "pictures") scroller.current?.scrollTo(0, 0);
                 setSelected([]);
-                setPage(120);
               }}
             />
           </label>

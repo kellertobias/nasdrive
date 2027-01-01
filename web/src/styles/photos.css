@@ -67,7 +67,10 @@
 .photos-layout main {
   min-width: 0;
   overflow: auto;
-  padding: 8px clamp(12px, 1.6vw, 28px) 32px;
+  position: relative;
+  padding: 0 clamp(12px, 1.6vw, 28px) 10px;
+  overflow-anchor: none;
+  scroll-padding-top: 56px;
 }
 .photos-layout main.drag {
   outline: 3px dashed var(--color-accent);
@@ -92,8 +95,8 @@
 }
 .photos-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
-  gap: 5px;
+  position: absolute;
+  inset-inline: 0;
 }
 .photos-grid article {
   min-width: 0;
@@ -248,8 +251,126 @@
   align-items: center;
   gap: 10px;
 }
-.picture-toolbar {
-  margin-bottom: 5px;
+.picture-header {
+  position: sticky;
+  top: 0;
+  background: var(--color-bg);
+  padding: 8px 0 5px;
+  z-index: 20;
+}
+.month-slot {
+  min-width: 0;
+  flex: 1;
+  color: var(--color-fg-muted);
+  font-size: 18px;
+  line-height: 1.45;
+  letter-spacing: -0.025em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.month-slot:empty,
+.month-short,
+.month-compact {
+  display: none;
+}
+.picture-month {
+  display: block;
+  max-width: 10em;
+  overflow: clip;
+  position: relative;
+  padding-left: 11px;
+  white-space: nowrap;
+}
+.picture-month::before {
+  content: "";
+  position: absolute;
+  inset: 20% auto 20% 0;
+  width: 1px;
+  background: var(--color-border);
+}
+.month-current,
+.month-motion > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.month-motion {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Each flap turns about the horizontal center of the type. The other half
+     stays still until the incoming flap covers it. */
+  .month-motion {
+    display: block;
+    position: absolute;
+    inset: 0 0 0 11px;
+    perspective: 130px;
+    --outgoing: inset(0 0 50%);
+    --incoming: inset(50% 0 0);
+    --turn: -90deg;
+    animation: month-finish 280ms step-end forwards;
+  }
+  .picture-month[data-direction="up"] .month-motion {
+    --outgoing: inset(50% 0 0);
+    --incoming: inset(0 0 50%);
+    --turn: 90deg;
+  }
+  .month-motion > span {
+    position: absolute;
+    inset: 0;
+    background: var(--color-bg);
+    clip-path: var(--incoming);
+    backface-visibility: hidden;
+  }
+  .month-motion .month-out {
+    clip-path: var(--outgoing);
+    animation: fold-month 140ms ease-in both;
+  }
+  .month-motion .month-in {
+    animation: unfold-month 140ms ease-out 140ms both;
+  }
+}
+@keyframes fold-month {
+  to {
+    transform: rotateX(var(--turn));
+    filter: brightness(0.72);
+  }
+}
+@keyframes unfold-month {
+  from {
+    transform: rotateX(calc(-1 * var(--turn)));
+    filter: brightness(0.72);
+  }
+}
+@keyframes month-finish {
+  to {
+    visibility: hidden;
+  }
+}
+@media (max-width: 920px) {
+  .picture-toolbar .picture-count,
+  .month-long {
+    display: none;
+  }
+  .month-short {
+    display: inline;
+  }
+}
+@media (max-width: 760px) {
+  .picture-header {
+    padding: 4px 0 3px;
+  }
+  .month-slot {
+    font-size: 14px;
+  }
+}
+@media (max-width: 370px) {
+  .month-short {
+    display: none;
+  }
+  .month-compact {
+    display: inline;
+  }
 }
 .picture-heading {
   position: relative;
@@ -325,12 +446,11 @@
     cursor: pointer;
   }
   .photos-layout main {
-    padding: 4px 8px 22px;
+    padding: 0 8px 8px;
     flex: 1;
   }
   .picture-toolbar {
     gap: 4px;
-    margin-bottom: 3px;
   }
   .picture-heading h1 {
     font-size: 19px;
@@ -388,21 +508,22 @@
 .picture-selection strong {
   margin-inline: 8px;
 }
-.photos-layout main section h2 {
-  font-size: clamp(19px, 1.5vw, 25px);
-  letter-spacing: -0.035em;
-  margin: 0 0 6px;
+.picture-timeline {
+  position: relative;
+  overflow: clip;
 }
-.photos-layout main section[data-month] + section[data-month] {
-  margin-top: 16px;
+.picture-timeline > section {
+  position: absolute;
+  inset-inline: 0;
 }
-.photos-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr));
-  gap: 4px;
+.picture-timeline h2 {
+  font-size: clamp(17px, 1.35vw, 20px);
+  line-height: 26px;
+  letter-spacing: -0.03em;
+  margin: 0;
 }
 .photos-grid article {
   border-radius: 5px;
-  content-visibility: auto;
 }
 .photos-grid article.chosen:after {
   content: "";
@@ -668,10 +789,6 @@
   flex: auto;
 }
 @media (max-width: 760px) {
-  .photos-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2px;
-  }
   .photos-grid article {
     border-radius: 3px;
   }
@@ -918,21 +1035,16 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.photos-layout main > p[role="status"] {
+.picture-header > p[role="status"] {
   padding: 5px 10px;
   margin-bottom: 6px;
   font-size: var(--text-sm);
 }
-.photos-layout main > p[role="status"] button {
+.picture-header > p[role="status"] button {
   background: transparent;
   padding: 5px;
   border: none;
   color: var(--color-accent);
-}
-.photos-layout main > p[role="status"]:has(button:not([aria-label="Dismiss"])) {
-  position: sticky;
-  top: 4px;
-  z-index: 41;
 }
 @media (max-width: 760px) {
   .picture-actions {

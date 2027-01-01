@@ -1,10 +1,13 @@
 // Optional browser smoke test. Launched by test-ios.py against its disposable server.
-const { chromium } = require("playwright-core");
+const { chromium, webkit } = require("playwright-core");
 const assert = require("node:assert/strict");
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await (process.env.DRIVE_WEBKIT ? webkit : chromium).launch();
   try {
-    const page = await browser.newPage();
+    // Keep the synthetic catalogue requests visible to Playwright in WebKit.
+    const page = await browser.newPage({
+      serviceWorkers: process.env.DRIVE_WEBKIT ? "block" : "allow",
+    });
     const url = process.env.DRIVE_URL;
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
     const errors = [];
@@ -376,49 +379,174 @@ async function run() {
       await button("Close").click();
       await page.getByRole("link", { name: "Pictures", exact: true }).click();
     }
-    // A large synthetic catalogue isolates scrolling from import/decoder timing.
+    // Keep real routing, scrolling, filtering and thumbnail loading. Serve a
+    // large catalogue without writing thousands of originals to the test NAS.
+    const catalogue = Array.from({ length: 12000 }, (_, i) => {
+      const month = String(12 - Math.floor(i / 1000)).padStart(2, "0");
+      const second = 999 - (i % 1000);
+      return {
+        path: "Pictures/2025/" + month + "/01/" + i + ".jpg",
+        name: "Image " + i,
+        tags: i % 2 ? "odd" : "even",
+        captured:
+          "2025-" +
+          month +
+          "-01T00:" +
+          String(Math.floor(second / 60)).padStart(2, "0") +
+          ":" +
+          String(second % 60).padStart(2, "0"),
+        favorite: false,
+        faces: [],
+        exif: {},
+        checksum: String(i),
+      };
+    });
     await page.route("**/api/photos/Photos", (route) =>
-      route.fulfill({
-        json: {
-          albums: [],
-          deleted: [],
-          photos: Array.from({ length: 360 }, (_, i) => ({
-            path:
-              "2025/" +
-              String(12 - Math.floor(i / 30)).padStart(2, "0") +
-              "/01/" +
-              i +
-              ".jpg",
-            name: "Image " + i,
-            tags: "",
-            captured: "",
-            favorite: false,
-            faces: [],
-            exif: {},
-            checksum: String(i),
-          })),
-        },
-      }),
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { albums: [], deleted: [], photos: catalogue } })
+        : route.fulfill({ status: 204 }),
     );
     await page.route("**/thumbnail?*", (route) =>
-      route.fulfill({
-        path: "ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png",
-      }),
+      route.fulfill({ path: "ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png" }),
     );
-    await page.goto(url + "/photos");
-    await page.reload();
-    await page.locator(".photos-grid").first().waitFor();
-    assert.equal(await tile.count(), 120);
     const main = page.locator(".photos-layout main");
-    for (const count of [240, 360]) {
-      await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
-      await page.locator(".scroll-date").waitFor({ state: "visible" });
-      await page.waitForFunction(
-        (n) => document.querySelectorAll(".photos-tile").length === n,
-        count,
+    const month = page.locator(".picture-month");
+    const atBottom = async () => {
+      await page.waitForFunction(() => {
+        const el = document.querySelector(".photos-layout main");
+        return el.scrollHeight > 10000 && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+      });
+    };
+    let maxMounted = 0;
+    const scrub = async (fraction, monthNumber) => {
+      await main.evaluate(
+        (el, f) => (el.scrollTop = (el.scrollHeight - el.clientHeight) * f),
+        fraction,
       );
+      await page.waitForFunction((n) => {
+        const label = new Date(2025, n - 1, 1).toLocaleDateString(undefined, {
+          month: "long",
+          year: "numeric",
+        });
+        return document.querySelector(".picture-month")?.title === label;
+      }, monthNumber);
+      const n = await tile.count();
+      maxMounted = Math.max(maxMounted, n);
+      assert.ok(n > 0 && n <= 60, n + " tiles mounted");
+      assert.ok(
+        await main.evaluate((el) => {
+          const header = el.querySelector(".picture-header").getBoundingClientRect();
+          const rect = el.getBoundingClientRect();
+          return (
+            Math.abs(header.top - rect.top) <= 1 &&
+            !!document
+              .elementFromPoint(rect.left + 65, rect.top + rect.height / 2)
+              ?.closest(".photos-grid")
+          );
+        }),
+      );
+      assert.ok((await page.locator("section[data-month]").count()) <= 2);
+    };
+    await page.reload();
+    await button("Open Image 0").waitFor();
+    await atBottom();
+    assert.equal(await tile.last().getAttribute("aria-label"), "Open Image 0");
+    assert.equal(await button("Open Image 11999").count(), 0);
+    if (process.env.DRIVE_SCREENSHOT) {
+      await tile
+        .locator("img")
+        .evaluateAll((images) => Promise.all(images.map((img) => img.decode())));
+      await page.screenshot({ path: process.env.DRIVE_SCREENSHOT + ".end.png" });
     }
-    assert.equal(await page.locator("section[data-month]").count(), 12);
+    await scrub(0, 1);
+    assert.equal(await tile.first().getAttribute("aria-label"), "Open Image 11999");
+    assert.equal(await button("Open Image 0").count(), 0);
+    assert.equal(await month.getAttribute("data-direction"), "down");
+    assert.equal(
+      await page.locator(".scroll-date").textContent(),
+      await month.getAttribute("title"),
+    );
+    await scrub(0.62, 8);
+    assert.equal(await month.getAttribute("data-direction"), "up");
+    assert.equal(
+      await page.locator(".month-out").evaluate((el) => getComputedStyle(el).animationName),
+      "fold-month",
+    );
+    if (process.env.DRIVE_SCREENSHOT) {
+      await month.evaluate((el) => {
+        for (const animation of el.getAnimations({ subtree: true })) {
+          animation.pause();
+          animation.currentTime = 85;
+        }
+      });
+      await page
+        .locator(".picture-toolbar")
+        .screenshot({ path: process.env.DRIVE_SCREENSHOT + ".flip.png" });
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await scrub(0.37, 5);
+    assert.equal(await page.locator(".month-motion").isVisible(), false);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await scrub(0.85, 11);
+    await nav.getByRole("link", { name: "Pictures", exact: true }).click();
+    await atBottom();
+    await button("Open Image 0").waitFor();
+    await scrub(0.18, 3);
+
+    // Background arrivals should not pull someone away from older pictures.
+    const append = (day) => {
+      for (let i = 0; i < 6; i++)
+        catalogue.unshift({
+          ...catalogue[0],
+          path: "Pictures/2025/12/0" + day + "/" + i + ".jpg",
+          name: "Arrival " + day + "-" + i,
+          captured: "2025-12-0" + day,
+        });
+    };
+    const refresh = async (day) => {
+      append(day);
+      await page.locator(".photos-heart").nth(12).click();
+      await page
+        .locator(".picture-count")
+        .getByText(catalogue.length + " items")
+        .waitFor();
+    };
+    const before = await main.evaluate((el) => el.scrollTop);
+    await refresh(2);
+    assert.ok(Math.abs((await main.evaluate((el) => el.scrollTop)) - before) <= 1);
+    await scrub(1, 12);
+    const previousHeight = await main.evaluate((el) => el.scrollHeight);
+    await refresh(3);
+    await atBottom();
+    assert.ok((await main.evaluate((el) => el.scrollHeight)) > previousHeight);
+    assert.equal(await tile.last().getAttribute("aria-label"), "Open Arrival 3-5");
+    await page.getByRole("searchbox", { name: "Search photos" }).fill("odd");
+    await button("Open Image 1").waitFor();
+    await atBottom();
+    await page.getByRole("searchbox", { name: "Search photos" }).fill("");
+    await page.reload();
+    await button("Open Arrival 3-5").waitFor();
+    await atBottom();
+    for (const width of [768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await atBottom();
+      await scrub(0, 1);
+      await scrub(1, 12);
+      assert.ok(await main.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await month.evaluate((el) =>
+        Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
+      );
+      const size = await page
+        .locator(".month-current")
+        .evaluate((el) => [el.clientWidth, el.scrollWidth]);
+      if (process.env.DRIVE_SCREENSHOT)
+        await page.screenshot({ path: process.env.DRIVE_SCREENSHOT + ".end-" + width + ".png" });
+      assert.ok(size[0] > 0 && size[1] <= size[0] + 1);
+    }
+    console.log(
+      "Virtual Pictures timeline passed for 12000 items and live arrivals, max sampled tiles " +
+        maxMounted,
+    );
     assert.deepEqual(errors, []);
     console.log("Web Photos album lifecycle passed");
   } finally {

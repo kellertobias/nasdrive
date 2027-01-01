@@ -24,7 +24,7 @@ Open **Filter by type** beside **Import** and uncheck the categories you want to
 
 For older imports, use **Analyze existing items** to read the new tags. This reads originals on demand. Filtering itself uses only the catalogue.
 
-Open **Pictures** for a continuous feed of photos and videos organized by month. Single-click on desktop to select items. Double-click to open the viewer. On a touch device, tap to open. Use the arrow keys or swipe on iOS to move between items.
+Open **Pictures** for a continuous feed of photos and videos organized by month. The web feed opens at the bottom with the newest pictures. It follows new arrivals while you stay at the bottom and keeps your place when you scroll up. In a scrollable library, the month beside **Pictures** follows the last month heading in view. Click **Pictures** again to jump to the newest pictures. Single-click on desktop to select items. Double-click to open the viewer. On a touch device, tap to open. Use the arrow keys or swipe on iOS to move between items.
 
 The viewer shows capture time, the uploading device label, available EXIF fields, people and location. The upload label defaults to the platform and browser or app. Customize it under **Upload device** before importing. Imports from another folder are labeled **NAS share**. Existing uploads with no label remain unknown.
 
@@ -74,6 +74,6 @@ cargo build --locked
 python3 scripts/test-ios.py
 ```
 
-The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Set `DRIVE_MEDIA_TEST=1` on macOS with ImageMagick, sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
+The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Add `DRIVE_WEBKIT=1` to run the same checks in Playwright WebKit. Set `DRIVE_MEDIA_TEST=1` on macOS with ImageMagick, sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
 
 To include the optional face and map integration checks, add the Python environment to PATH, set `NASDRIVE_FACE_MODELS` to the verified model directory and set `DRIVE_FACE_TEST` to a local OpenCV sample `messi5.jpg`. The test uses a repeated face crop as two groups so it can exercise merging.

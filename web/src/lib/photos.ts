@@ -109,10 +109,13 @@ export function duplicateGroups(photos: Photo[]) {
   }
   return [...groups.values()].filter((g) => g.length > 1);
 }
-export function monthTitle(date: string) {
+export function monthTitle(date: string, month: "long" | "short" = "long") {
   return new Date(
-    date.slice(0, 7).replace("/", "-") + "-01T12:00:00",
-  ).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    date
+      .replace(/^Pictures\//, "")
+      .slice(0, 7)
+      .replace("/", "-") + "-01T12:00:00",
+  ).toLocaleDateString(undefined, { month, year: "numeric" });
 }
 
 export const sections = [
