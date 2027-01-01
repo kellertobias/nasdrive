@@ -5,6 +5,21 @@ import XCTest
 @testable import NASDrive
 
 final class DriveTests: XCTestCase {
+    func testMapCoordinates() throws {
+        func picture(_ exif: [String: Any]) throws -> Picture {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "path": "clip.mp4", "name": "clip", "tags": "", "captured": "",
+                "favorite": false, "exif": exif,
+            ])
+            return try JSONDecoder().decode(Picture.self, from: data)
+        }
+        let location = try XCTUnwrap(picture(["GPSLatitude": 51.25, "GPSLongitude": "-0.05"]).location)
+        XCTAssertEqual(location.latitude, 51.25)
+        XCTAssertEqual(location.longitude, -0.05)
+        XCTAssertNil(try picture([:]).location)
+        XCTAssertNil(try picture(["GPSLatitude": 91, "GPSLongitude": 7]).location)
+    }
+
     func testOriginAndPaths() throws {
         for input in ["http://nas", "https://u@nas", "nas/path", "nas?redirect=x", "nas#abc", ""] {
             XCTAssertThrowsError(try Account.server(input))

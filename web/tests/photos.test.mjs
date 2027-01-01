@@ -63,6 +63,8 @@ test("locations accept zero and reject out-of-range data", () => {
     null,
   );
   assert.equal(locationOf({ exif: {} }), null);
+  assert.deepEqual(locationOf({ exif: { GPSLatitude: "51.25", GPSLongitude: "-0.05" } }), [51.25, -0.05]);
+  assert.equal(locationOf({ exif: { GPSLatitude: "", GPSLongitude: "7" } }), null);
 });
 test("duplicate groups include pre-index matches and exclude singletons", () => {
   const a = { checksum: "x", visual: "same" },

@@ -5,6 +5,8 @@ import {
   saveSource,
   pictureImport,
   browserDevice,
+  mapPreference,
+  pictureMapStyle,
   type Settings,
 } from "../lib/pictureSettings";
 import { Icon } from "./Icon";
@@ -142,6 +144,27 @@ function Options({
         This browser uses this label for new uploads. Leave blank to use{" "}
         {browserDevice()}.
       </p>
+      {s.root && (
+        <>
+          <label>
+            Map detail
+            <select
+              defaultValue={pictureMapStyle()}
+              onChange={(e) =>
+                localStorage.setItem(mapPreference, e.target.value)
+              }
+            >
+              <option value="streets">Street map · OpenStreetMap</option>
+              <option value="local">Offline · Countries and cities</option>
+            </select>
+          </label>
+          <p>
+            Street maps request tiles for the area you view from OpenStreetMap.
+            Photos and filenames stay on your server. Choose Offline to keep
+            map requests local to this browser.
+          </p>
+        </>
+      )}
       {s.root && user.roots.some((r) => r.key === s.root && r.caps.write) && (
         <>
           <h3>Automatic imports</h3>

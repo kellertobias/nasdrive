@@ -28,6 +28,18 @@ async function run() {
         ? route.continue()
         : route.abort(),
     );
+    // Exercise Leaflet, CSP and the offline fallback without sending location
+    // data to a provider or making automated requests to its public servers.
+    let mapOffline = false;
+    const tileRequests = [];
+    await page.route("https://tile.openstreetmap.org/**", (route) => {
+      tileRequests.push(route.request().url());
+      if (mapOffline) return route.abort();
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e1ead7"/></svg>',
+      });
+    });
     await page.goto(url + "/profile");
     await page.getByLabel("Upload device").fill("Test browser");
     await page.getByLabel("Library mode").selectOption("shared");
@@ -62,6 +74,25 @@ async function run() {
     await change("trash", original.path);
     await page.goto(url + "/photos");
     await page.getByText("Start your library").waitFor();
+    const navigate = async (name) =>
+      page.getByRole("link", { name, exact: true }).click();
+    await navigate("Map");
+    await page.getByText("No locations found").waitFor();
+    await page.locator(".picture-map .leaflet-tile-loaded").first().waitFor();
+    await page.getByRole("link", { name: "OpenStreetMap" }).waitFor();
+    assert.ok(tileRequests.length > 0);
+    assert.ok(tileRequests.every((u) => /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(u)));
+    await page.goto(url + "/profile");
+    await page.getByLabel("Map detail").selectOption("local");
+    const lastCount = tileRequests.length;
+    await page.goto(url + "/photos#map");
+    await page.locator(".picture-map .city-label").first().waitFor();
+    assert.equal(tileRequests.length, lastCount);
+    await page.goto(url + "/profile");
+    await page.getByLabel("Map detail").selectOption("streets");
+    await page.goto(url + "/photos");
+    await page.getByText("Start your library").waitFor();
+    console.log("Empty library street map, attribution and offline preference passed");
     assert.ok(await button("Import").evaluate((el) => el.classList.contains("primary")));
     const shot = "Screenshot 2026-03-24 at 12.30.00.png";
     const drop = async (size = 32, target = gallery) => {
@@ -298,11 +329,12 @@ async function run() {
         .locator("input[type=file]")
         .setInputFiles(process.env.DRIVE_GROUP_FILE);
       await button("Open faces.jpg").waitFor();
-      const navigate = async (name) =>
-        page.getByRole("link", { name, exact: true }).click();
+      mapOffline = true;
       await navigate("Map");
       await page.locator(".picture-map canvas").waitFor();
       await page.locator(".city-label").first().waitFor();
+      await page.getByText("Offline map", { exact: true }).waitFor();
+      mapOffline = false;
       if (process.env.DRIVE_SCREENSHOT)
         await page.screenshot({
           path: process.env.DRIVE_SCREENSHOT + ".map.png",
@@ -314,6 +346,7 @@ async function run() {
       await cityLink.click();
       await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
       await page.locator(".picture-map canvas").waitFor();
+      await page.locator(".picture-map .leaflet-tile-loaded").first().waitFor();
       await button("Open faces.jpg").waitFor();
       await button("All locations").click();
       await navigate("People");
@@ -338,6 +371,7 @@ async function run() {
       await navigate("Pictures");
       await button("Open faces.jpg").dblclick();
       await page.locator(".picture-map.mini canvas").waitFor();
+      await page.locator(".picture-map.mini .leaflet-tile-loaded").first().waitFor();
       await page.waitForFunction(
         () => document.querySelector(".picture-canvas img")?.naturalWidth > 0,
       );

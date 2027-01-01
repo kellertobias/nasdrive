@@ -1115,7 +1115,7 @@ function Gallery({
             </span>
           </div>
         )}
-        {section === "map" && visible.length > 0 && (
+        {section === "map" && !isLoading && !cities.loading && (
           <div>
             <Suspense fallback={<p>Loading map…</p>}>
               <PictureMap photos={visible} open={openMarker} />
@@ -1194,8 +1194,12 @@ function Gallery({
           !visible.length &&
           !albums &&
           !(peopleIndex && people.length) && (
-            <div className="photos-empty">
-              <Icon name="image" size={44} />
+            <div
+              className={
+                section === "map" ? "photos-empty map-empty" : "photos-empty"
+              }
+            >
+              {section !== "map" && <Icon name="image" size={44} />}
               <h2>
                 {search || filteredView
                   ? "No matching photos"
@@ -1227,7 +1231,7 @@ function Gallery({
                 ) : peopleIndex ? (
                   "Faces from analyzed photos and video previews appear here."
                 ) : section === "map" ? (
-                  "Import pictures with embedded GPS coordinates."
+                  "Photos and videos with GPS coordinates will appear on the map."
                 ) : favorites ? (
                   "Use the heart on a photo to save it here."
                 ) : writable ? (

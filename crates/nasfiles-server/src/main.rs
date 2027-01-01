@@ -520,7 +520,11 @@ fn origin_from_url(url: &str) -> Option<String> {
 }
 
 fn content_security_policy(config: &config::AppConfig) -> anyhow::Result<HeaderValue> {
-    let img_src = csp_directive_sources("'self' data: blob:", &config.csp_extra_img_src);
+    // Leaflet loads street tiles as images. Scripts and API requests stay local.
+    let img_src = csp_directive_sources(
+        "'self' data: blob: https://tile.openstreetmap.org",
+        &config.csp_extra_img_src,
+    );
     let media_src = csp_directive_sources("'self' blob:", &config.csp_extra_media_src);
     let policy = format!(
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src {img_src}; media-src {media_src}; connect-src 'self'; font-src 'self' data: https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'"

@@ -68,14 +68,15 @@ export function dayGroups(
   return days;
 }
 
+function coordinate(value: string | number | undefined) {
+  if (typeof value === "number") return value;
+  return typeof value === "string" && value.trim() ? Number(value) : NaN;
+}
+
 export function locationOf(p: Photo): [number, number] | null {
-  const { GPSLatitude: lat, GPSLongitude: lon } = p.exif || {};
-  return typeof lat === "number" &&
-    typeof lon === "number" &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lon) <= 180
-    ? [lat, lon]
-    : null;
+  const lat = coordinate(p.exif?.GPSLatitude);
+  const lon = coordinate(p.exif?.GPSLongitude);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
 }
 export function peopleIn(photos: Photo[]) {
   const result = new Map<string, { face: Face; photo: Photo; count: number }>();

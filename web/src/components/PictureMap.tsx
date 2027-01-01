@@ -1,17 +1,8 @@
 import { useEffect, useRef } from "react";
-import cities from "../lib/cities.json";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { feature } from "topojson-client";
-import type { Topology, GeometryCollection } from "topojson-specification";
-import world from "world-atlas/countries-50m.json";
 import { locationOf, title, type Photo } from "../lib/photos";
-
-const topology = world as unknown as Topology;
-const countries = feature(
-  topology,
-  topology.objects.countries as GeometryCollection,
-);
+import { pictureMapStyle } from "../lib/pictureSettings";
 
 export default function PictureMap({
   photos,
@@ -30,23 +21,10 @@ export default function PictureMap({
       scrollWheelZoom: false,
       zoomControl: !small,
       minZoom: 1,
-      maxZoom: 14,
+      maxZoom: 19,
       preferCanvas: true,
       zoomAnimation: false,
     });
-    map.setView([22, 0], 1);
-    L.geoJSON(countries, {
-      style: {
-        color: "#a4bcae",
-        weight: 0.65,
-        fillColor: "#e4edda",
-        fillOpacity: 1,
-      },
-      onEachFeature: (f, layer) => {
-        if (f.properties?.name)
-          layer.bindTooltip(String(f.properties.name), { sticky: true });
-      },
-    }).addTo(map);
     const coords: L.LatLngTuple[] = [];
     const locations = new Map<string, Photo[]>();
     for (const p of photos) {
@@ -73,51 +51,56 @@ export default function PictureMap({
       dot.bindTooltip(label);
       if (open) dot.on("click", () => open(list[0]));
     }
-    if (coords.length)
-      map.fitBounds(coords, { maxZoom: small ? 4 : 6, padding: [20, 20] });
-
-    // Natural Earth populated places are ordered by population. Lay out only
-    // visible labels and leave room for nearby photo pins.
-    const labels = L.layerGroup().addTo(map);
-    function drawLabels() {
-      labels.clearLayers();
-      const bounds = map.getBounds();
-      const occupied = coords
-        .filter((ll) => bounds.contains(ll))
-        .map((ll) => map.latLngToContainerPoint(ll));
-      for (const [name, lat, lon] of cities as [string, number, number][]) {
-        const ll: L.LatLngTuple = [lat, lon];
-        if (!bounds.contains(ll)) continue;
-        const pixel = map.latLngToContainerPoint(ll);
-        if (
-          occupied.some(
-            (p) =>
-              Math.abs(p.x - pixel.x) < 105 && Math.abs(p.y - pixel.y) < 32,
-          )
-        )
-          continue;
-        const label = document.createElement("span");
-        label.textContent = name;
-        const icon = L.divIcon({
-          className: "city-label",
-          html: label,
-          iconSize: [106, 20],
-          iconAnchor: [53, 10],
+    let disposed = false;
+    function frame(online: boolean) {
+      if (coords.length) {
+        map.fitBounds(coords, {
+          maxZoom: online ? (small ? 14 : 15) : small ? 4 : 6,
+          padding: [20, 20],
         });
-        L.marker(ll, {
-          icon,
-          interactive: false,
-          keyboard: false,
-          zIndexOffset: -500,
-        }).addTo(labels);
-        occupied.push(pixel);
+      } else {
+        const zoom = Math.round(Math.log2(map.getSize().x / 256));
+        map.setView([20, 0], Math.max(1, zoom));
       }
     }
-    drawLabels();
-    map.on("moveend", drawLabels);
+
+    const attribution = L.control.attribution({ prefix: false }).addTo(map);
+    function localMap(unavailable: boolean) {
+      map.setMaxZoom(14);
+      frame(false);
+      if (unavailable) attribution.addAttribution("Offline map");
+      void import("./pictureMapLocal").then(({ addLocalMap }) => {
+        if (!disposed) addLocalMap(map, coords);
+      });
+    }
+    if (pictureMapStyle() === "local") {
+      localMap(false);
+    } else {
+      // Only request tiles for the framed viewport. Never prefetch or
+      // cache street tiles in the service worker.
+      frame(true);
+      const tiles = L.tileLayer(
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        {
+          maxZoom: 19,
+          noWrap: true,
+          updateWhenIdle: true,
+          referrerPolicy: "strict-origin-when-cross-origin",
+          attribution:
+            '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+        },
+      );
+      tiles.once("tileerror", () => {
+        if (disposed) return;
+        tiles.remove();
+        localMap(true);
+      });
+      tiles.addTo(map);
+    }
     const observer = new ResizeObserver(() => map.invalidateSize());
     observer.observe(ref.current);
     return () => {
+      disposed = true;
       observer.disconnect();
       map.remove();
     };

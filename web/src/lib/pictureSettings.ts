@@ -8,6 +8,10 @@ import {
   type MediaKind,
 } from "./photos";
 export type Source = { root: string; path: string };
+export const mapPreference = "picture-map-style";
+export function pictureMapStyle() {
+  return localStorage.getItem(mapPreference) === "local" ? "local" : "streets";
+}
 export type Settings = {
   root: string | null;
   mode: "off" | "legacy" | "shared" | "personal";

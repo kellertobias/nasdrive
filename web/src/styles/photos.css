@@ -572,11 +572,24 @@
   border-radius: 12px;
   margin: 6px 0;
 }
-.photos-layout .picture-map .leaflet-control a {
+.photos-layout .picture-map .leaflet-control-zoom a {
   display: block;
   padding: 0;
   background: white;
   color: #24374d;
+}
+.photos-layout .picture-map .leaflet-control-attribution {
+  color: #334155;
+  background: rgb(255 255 255 / 92%);
+  font: 11px/1.5 system-ui, sans-serif;
+}
+.photos-layout .picture-map .leaflet-control-attribution a {
+  color: #135c97;
+  text-decoration: underline;
+}
+.photos-empty.map-empty {
+  margin: 12px auto;
+  gap: 2px;
 }
 .people-grid,
 .album-grid {

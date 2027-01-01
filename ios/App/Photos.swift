@@ -681,8 +681,8 @@ struct PhotosView: View {
     }
     private var selectedPerson: PersonGroup? { person.isEmpty ? nil : people.first { $0.id == person } }
     @ViewBuilder private var collections: some View {
-        if section == .map && !pictures.isEmpty {
-            Map {
+        if section == .map {
+            Map(initialPosition: .automatic) {
                 ForEach(pictures) { picture in
                     if let point = picture.location {
                         Annotation(picture.name, coordinate: point) {
@@ -695,7 +695,12 @@ struct PhotosView: View {
                         }
                     }
                 }
-            }.frame(height: 330).clipShape(RoundedRectangle(cornerRadius: 16)).padding()
+            }
+            .mapStyle(.standard)
+            .mapControls { MapCompass() }
+            .frame(height: 330)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding()
         }
         if section == .albums && album.isEmpty {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))]) {
@@ -820,6 +825,11 @@ struct PhotosView: View {
             }
             if items.isEmpty && !hiddenKinds.isEmpty && showsTypes {
                 Button("No matching items · Clear type filter") { filterOverride = [] }.padding()
+            } else if items.isEmpty && section == .map {
+                ContentUnavailableView(
+                    "No locations found", systemImage: "mappin.slash",
+                    description: Text("Photos and videos with GPS coordinates will appear on the map.")
+                )
             } else if items.isEmpty && section != .albums && section != .people {
                 ContentUnavailableView(
                     "No items", systemImage: "photo",
