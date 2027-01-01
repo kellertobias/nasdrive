@@ -483,7 +483,7 @@ async fn process(
     if let Some(dir) = target {
         member(&dir, &dest, &path, true).await?
     }
-    let ready = analysis::inspect(&state, user, &root, &path, &dest, true)
+    let ready = analysis::inspect(&state, user, &root, &path, &dest, pending.is_none())
         .await
         .unwrap_or(false);
     drop(lock);

@@ -149,9 +149,10 @@ async function run() {
     const progress = page.getByRole("menu").getByRole("progressbar", { name: "Pictures scan" });
     await progress.waitFor();
     assert.equal(await progress.getAttribute("aria-valuenow"), null);
-    scanState = {...scanState,phase:"importing",imported:38,failed:1,deferred:2,retained:1};
+    scanState = {...scanState,phase:"importing",remaining_seconds:420,imported:38,failed:1,deferred:2,retained:1};
     await page.locator('.file-operation-menu [role="progressbar"][aria-valuenow="42"]').waitFor();
     await operations.getByText("42%").waitFor();
+    await operations.getByText(/7 min left/).waitFor();
     assert.equal(await page.getByRole("menu").getByRole("button", {name:"Cancel operation"}).count(), 0);
     if (process.env.DRIVE_SCREENSHOT)
       await page.screenshot({path: process.env.DRIVE_SCREENSHOT + ".scan-progress.png"});
@@ -249,6 +250,16 @@ async function run() {
     await more();
     await button("Select all").click();
     await page.getByText("1 selected").waitFor();
+    await page.getByLabel("Date taken").fill("2022-10-28");
+    await page.getByLabel("Image type").selectOption("generated");
+    await button("Save details").click();
+    await button("Save details").waitFor({state:"detached"});
+    await button("Add to album").click();
+    await modal.getByRole("button",{name:"New album"}).click();
+    await modal.getByLabel("Album name").fill("Quick Picks");
+    await button("Create and add").click();
+    await modal.waitFor({state:"hidden"});
+    if (process.env.DRIVE_SCREENSHOT) await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".inspector.png"});
     await button("Clear").click();
     await button("New album").click();
     await modal.getByRole("textbox").fill("Weekend");
@@ -429,14 +440,21 @@ async function run() {
       await page.locator(".people-grid button").first().waitFor();
       await button("Toggle People").click();
       await nav.getByRole("group",{name:"People"}).getByRole("link").first().click();
-      await more();
+      await page.setViewportSize({width:1280,height:800});
+      await page.locator(".person-info figure").waitFor();
+      await button("Choose key picture").click();
+      await modal.locator(".picker-list button").first().click();
+      await modal.waitFor({state:"hidden"});
       await button("Name person").click();
       await modal.getByRole("textbox").fill("Family");
       await button("Save").click();
       await page.getByRole("heading", { name: "Family" }).waitFor();
-      await more();
-      await page.getByLabel("Merge with").selectOption({ index: 1 });
-      await button("Merge people").click();
+      if (process.env.DRIVE_SCREENSHOT) await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".person.png"});
+      await button("Merge person").click();
+      await modal.getByRole("searchbox").fill("Person");
+      await modal.locator(".picker-list button").first().click();
+      await modal.locator(".merge-pair img").first().evaluate(img=>img.decode());
+      await button("Yes, merge").click();
       await button("All people").click();
       await page.waitForFunction(
         () => document.querySelectorAll(".people-grid button").length === 1,

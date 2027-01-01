@@ -139,3 +139,13 @@ test("map stacks split by zoom and include every located item once", async () =>
   assert.deepEqual(close.flatMap((s) => s.items), items);
   assert.notEqual(close[0].id, close[1].id);
 });
+
+test("key face wins over size and search combines predictions and names", () => {
+  const face = { id:"one", name:"Alex", bounds:[0,0,.7,.7] };
+  const photos = [
+    {path:"2022/09/01/a.jpg", faces:[face], tags:"holiday"},
+    {path:"2023/10/02/b.jpg", faces:[{...face,key:true,bounds:[0,0,.2,.2]}], labels:"soccer ball"},
+  ];
+  assert.equal(peopleIn(photos)[0].photo.path,photos[1].path);
+  assert.deepEqual([...dayGroups(photos,undefined,false,"alex soccer").values()],[[photos[1]]]);
+});

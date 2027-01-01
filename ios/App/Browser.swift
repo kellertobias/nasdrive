@@ -73,7 +73,10 @@ struct Browser: View {
     @State private var failure: String?
     @State private var operation: Task<Void, Never>?
     private var filtered: [Entry] {
-        files.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        files.filter {
+            (!parent.parts.isEmpty || $0.id == "~" || $0.id != model.photoRoot)
+                && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
     }
     private func refresh() async {
         guard let drive = model.drive else { return }

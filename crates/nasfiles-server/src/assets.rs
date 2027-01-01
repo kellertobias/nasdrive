@@ -40,6 +40,13 @@ pub async fn static_handler(State(state): State<AppState>, uri: Uri) -> Response
             .unwrap();
     }
 
+    if path.starts_with("assets/") {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap();
+    }
     // SPA fallback: serve index.html
     match Assets::get("index.html") {
         Some(index) => {
@@ -68,7 +75,7 @@ fn cache_control(path: &str) -> &'static str {
     if path.starts_with("assets/") {
         // Vite content-hashed assets
         "public, max-age=31536000, immutable"
-    } else if path.ends_with(".html") {
+    } else if path.ends_with(".html") || path == "sw.js" {
         "no-cache"
     } else {
         "public, max-age=3600"

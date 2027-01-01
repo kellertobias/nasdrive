@@ -13,6 +13,7 @@ private extension String {
     var pictureDate: String { hasPrefix("Pictures/") ? String(dropFirst(9)) : self }
 }
 struct PhotoFace: Decodable {
+    let key: Bool?
     let id: String
     let name: String
     let bounds: [Double]
@@ -79,6 +80,7 @@ struct Picture: Decodable, Identifiable {
         return .init(latitude: lat, longitude: lon)
     }
     let path: String
+    let labels: String?
     let tags: String
     let name: String
     let captured: String
@@ -385,7 +387,7 @@ private struct InboxScan: Decodable {
     let total, imported, deferred, failed, retained: Int
     let error: String?
     let phase, root: String?
-    let check_seconds: Int?
+    let check_seconds, remaining_seconds: Int?
 
     private var done: Int { imported + deferred + failed + retained }
 
@@ -406,6 +408,9 @@ private struct InboxScan: Decodable {
         }
         if total == 0 { return "No photos or videos found in _import." }
         var counts = [running ? "Scanning \(done) of \(total)" : "Scan complete", "\(imported) imported"]
+        if running, let seconds = remaining_seconds {
+            counts.append(seconds < 60 ? "Under a minute left" : "About \((seconds + 59) / 60) min left")
+        }
         if deferred > 0 { counts.append("\(deferred) deferred") }
         if failed > 0 { counts.append("\(failed) failed") }
         if retained > 0 { counts.append("\(retained) kept in _import") }
@@ -543,7 +548,9 @@ struct PhotosView: View {
                 return false
             }
             let text = "\(pic.name) \(pic.tags) \(pic.captured) \(pic.path.pictureDate.prefix(10))"
-            return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+            let subjects = (pic.faces ?? []).map(\.name).joined(separator: " ")
+            let searchable = text + " " + (pic.labels ?? "") + " " + subjects
+            return words.allSatisfy { searchable.localizedCaseInsensitiveContains(String($0)) }
         }
     }
     private func show(_ next: String = "", view: PictureSection = .pictures) {
@@ -808,7 +815,13 @@ struct PhotosView: View {
         var seen = Set<String>()
         var result = [PersonGroup]()
         for item in model.library.photos {
-            for face in item.faces ?? [] where seen.insert(face.id).inserted {
+            for face in item.faces ?? [] {
+                if !seen.insert(face.id).inserted {
+                    if face.key == true, let index = result.firstIndex(where: { $0.id == face.id }) {
+                        result[index] = PersonGroup(face: face, picture: item, index: index + 1)
+                    }
+                    continue
+                }
                 result.append(PersonGroup(face: face, picture: item, index: result.count + 1))
             }
         }

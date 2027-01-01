@@ -267,35 +267,36 @@ pub async fn list(
     let base = resolve_root(&state.config, &user, &root, RequiredCap::Read)
         .map_err(|_| Status::FORBIDDEN)?;
     let _guard = guard(owner, &root).await;
-    let rows=sqlx::query_as::<_,(String,String,String,String,i64,String,String,i64,i64,String,i64)>(
-        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum,screenshot
+    use sqlx::Row;
+    let rows=sqlx::query(
+        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum,screenshot,kind_override,content_labels
          FROM photo_library WHERE owner_id=$1 AND root_key=$2
          ORDER BY path DESC,captured DESC,path DESC",
     ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?;
     let mut faces = std::collections::HashMap::<String, Vec<Value>>::new();
-    for (path,id,name,bounds) in sqlx::query_as::<_,(String,String,String,String)>(
-        "SELECT path,person,label,bounds FROM photo_faces WHERE owner_id=$1 AND root_key=$2 ORDER BY face_id"
+    for (path,id,name,bounds,key,face_id) in sqlx::query_as::<_,(String,String,String,String,i64,String)>(
+        "SELECT path,person,label,bounds,key_face,face_id FROM photo_faces WHERE owner_id=$1 AND root_key=$2 ORDER BY key_face DESC,face_id"
     ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?{
         let bounds:Value=serde_json::from_str(&bounds).map_err(internal)?;
-        faces.entry(path).or_default().push(json!({"id":id,"name":name,"bounds":bounds}));
+        faces.entry(path).or_default().push(json!({"id":id,"name":name,"bounds":bounds,"key":key!=0,"faceId":face_id}));
     }
     let mut live = std::collections::HashSet::new();
     let mut photos = vec![];
     let mut deleted = vec![];
-    for (
-        path,
-        tags,
-        name,
-        captured,
-        favorite,
-        device,
-        metadata,
-        removed,
-        scan,
-        checksum,
-        screenshot,
-    ) in rows
-    {
+    for row in rows {
+        let path: String = row.get("path");
+        let tags: String = row.get("tags");
+        let name: String = row.get("original_name");
+        let captured: String = row.get("captured");
+        let favorite: i64 = row.get("favorite");
+        let device: String = row.get("device");
+        let metadata: String = row.get("metadata");
+        let removed: i64 = row.get("deleted_at");
+        let scan: i64 = row.get("face_scan");
+        let checksum: String = row.get("checksum");
+        let screenshot: i64 = row.get("screenshot");
+        let override_kind: String = row.get("kind_override");
+        let labels: String = row.get("content_labels");
         let mut exif: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
         let visual = exif.as_object_mut().and_then(|map| map.remove("visual"));
         let people = faces.remove(&path).unwrap_or_default();
@@ -303,8 +304,13 @@ pub async fn list(
             .as_object_mut()
             .and_then(|map| map.remove("_types"))
             .is_some();
-        let kind = kind::classify(&path, &name, &exif, screenshot != 0);
-        let item = json!({"kind":kind,"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
+        let detected = kind::classify(&path, &name, &exif, screenshot != 0);
+        let kind = if override_kind.is_empty() {
+            detected
+        } else {
+            &override_kind
+        };
+        let item = json!({"kind":kind,"kindOverride":override_kind,"labels":labels.trim(),"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
             "device":device,"exif":exif,"deletedAt":removed,"faces":people,"scanned":scan!=0,
             "indexed":indexed || state.config.no_server_side_execution,"checksum":checksum,"visual":visual});
         if removed == 0 {
@@ -360,21 +366,68 @@ pub async fn list(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Change {
-    Register { path: String },
-    Tags { path: String, tags: String },
-    Favorite { path: String, value: bool },
-    Album { name: String },
-    Rename { name: String, new_name: String },
-    DeleteAlbum { name: String },
-    Add { name: String, path: String },
-    Remove { name: String, path: String },
-    Cover { name: String, path: String },
-    Trash { path: String },
-    Restore { path: String },
-    Analyze { path: String },
-    NamePerson { person: String, name: String },
-    MergePeople { person: String, target: String },
-    Forget { path: String },
+    Details {
+        path: String,
+        date: Option<String>,
+        kind: Option<String>,
+    },
+    Register {
+        path: String,
+    },
+    Tags {
+        path: String,
+        tags: String,
+    },
+    Favorite {
+        path: String,
+        value: bool,
+    },
+    Album {
+        name: String,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    DeleteAlbum {
+        name: String,
+    },
+    Add {
+        name: String,
+        path: String,
+    },
+    Remove {
+        name: String,
+        path: String,
+    },
+    Cover {
+        name: String,
+        path: String,
+    },
+    Trash {
+        path: String,
+    },
+    Restore {
+        path: String,
+    },
+    Analyze {
+        path: String,
+    },
+    KeyFace {
+        person: String,
+        face: String,
+    },
+    NamePerson {
+        person: String,
+        name: String,
+    },
+    MergePeople {
+        person: String,
+        target: String,
+    },
+    Forget {
+        path: String,
+    },
     Repair,
 }
 
@@ -444,12 +497,39 @@ pub async fn change(
     let _guard = guard(user, &root).await;
     let dir = album_root(&state, user, &root, true).await?;
     match change {
+        Change::Details { path, date, kind } => {
+            registered(&state, user, &root, &path).await?;
+            if kind.as_deref().is_some_and(|k| {
+                !matches!(
+                    k,
+                    "" | "camera" | "generated" | "screenshot" | "raw" | "other"
+                ) || path.ends_with(".mp4")
+                    || path.ends_with(".mov")
+            }) {
+                return Err(Status::BAD_REQUEST);
+            }
+            if let Some(value) = &date {
+                let format = time::macros::format_description!("[year]-[month]-[day]");
+                if value.len() != 10 || time::Date::parse(value, format).is_err() {
+                    return Err(Status::BAD_REQUEST);
+                }
+            }
+            sqlx::query("UPDATE photo_library SET captured=CASE WHEN CAST($1 AS TEXT) IS NULL THEN captured ELSE CAST($1 AS TEXT) || substr(captured,11) END, kind_override=COALESCE($2,kind_override) WHERE owner_id=$3 AND root_key=$4 AND path=$5")
+                .bind(date).bind(kind).bind(user).bind(&root).bind(&path).execute(&state.pool).await.map_err(internal)?;
+        }
         Change::Analyze { path } => {
             registered(&state, user, &root, &path).await?;
             let file = original(&base, &path).await?;
             if !analysis::inspect(&state, user, &root, &path, &file, true).await? {
                 return Err(Status::UNPROCESSABLE_ENTITY);
             }
+        }
+        Change::KeyFace { person, face } => {
+            let path=sqlx::query_scalar::<_,String>("SELECT path FROM photo_faces WHERE owner_id=$1 AND root_key=$2 AND person=$3 AND face_id=$4")
+                .bind(user).bind(&root).bind(&person).bind(&face).fetch_optional(&state.pool).await.map_err(internal)?.ok_or(Status::NOT_FOUND)?;
+            registered(&state, user, &root, &path).await?;
+            sqlx::query("UPDATE photo_faces SET key_face=CASE WHEN face_id=$1 THEN 1 ELSE 0 END WHERE owner_id=$2 AND root_key=$3 AND person=$4")
+                .bind(face).bind(user).bind(&root).bind(person).execute(&state.pool).await.map_err(internal)?;
         }
         Change::NamePerson { person, name } => {
             let name = name.trim();
@@ -476,7 +556,7 @@ pub async fn change(
             }
             let label=sqlx::query_scalar::<_,String>("SELECT label FROM photo_faces WHERE owner_id=$1 AND root_key=$2 AND person=$3 LIMIT 1")
                 .bind(user).bind(&root).bind(&target).fetch_optional(&state.pool).await.map_err(internal)?.ok_or(Status::NOT_FOUND)?;
-            let result=sqlx::query("UPDATE photo_faces SET person=$1,label=$2 WHERE owner_id=$3 AND root_key=$4 AND person=$5")
+            let result=sqlx::query("UPDATE photo_faces SET person=$1,label=$2,key_face=0 WHERE owner_id=$3 AND root_key=$4 AND person=$5")
                 .bind(target).bind(label).bind(user).bind(&root).bind(person).execute(&state.pool).await.map_err(internal)?;
             if result.rows_affected() == 0 {
                 return Err(Status::NOT_FOUND);

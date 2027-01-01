@@ -2,6 +2,8 @@ export interface Face {
   id: string;
   name: string;
   bounds: number[];
+  key?: boolean;
+  faceId?: string;
 }
 export const mediaKinds = {
   camera: "Camera photos",
@@ -14,6 +16,8 @@ export const mediaKinds = {
 export type MediaKind = keyof typeof mediaKinds;
 export interface Photo {
   kind?: MediaKind;
+  kindOverride?: string;
+  labels?: string;
   device: string;
   exif: Record<string, string | number>;
   checksum: string;
@@ -55,8 +59,12 @@ export function dayGroups(
     const text = [
       p.name,
       p.tags,
+      p.labels,
+      p.faces?.map(f => f.name).join(" "),
+      p.faces?.length ? "person people" : "",
+      p.kind,
       p.captured,
-      p.path.replace(/^Pictures\//, "").slice(0, 10),
+      p.captured?.slice(0,10).replaceAll("-","/") || p.path.replace(/^Pictures\//, "").slice(0, 10),
     ]
       .join(" ")
       .toLocaleLowerCase();
@@ -86,7 +94,13 @@ export function peopleIn(photos: Photo[]) {
       if (counted.has(face.id)) continue;
       counted.add(face.id);
       const group = result.get(face.id);
-      if (group) group.count++;
+      if (group) {
+        group.count++;
+        if (face.key || (!group.face.key && face.bounds && group.face.bounds && face.bounds[2]*face.bounds[3] > group.face.bounds[2]*group.face.bounds[3])) {
+          group.face = face;
+          group.photo = photo;
+        }
+      }
       else result.set(face.id, { face, photo, count: 1 });
     }
   }

@@ -1,6 +1,6 @@
 // Bumped with the caching-strategy change so the activate handler drops
 // entries written under the old, broader interception rules.
-const CACHE_NAME = "nasfiles-shell-v3";
+const CACHE_NAME = "nasfiles-shell-v4";
 const SHELL_ASSETS = ["/", "/manifest.webmanifest", "/favicon.svg"];
 const SHARE_DB_NAME = "nasfiles-share-target";
 const SHARE_STORE_NAME = "incoming-shares";
@@ -145,7 +145,7 @@ async function cacheFirst(request, { revalidate }) {
 
   const fromNetwork = async () => {
     const response = await fetch(request);
-    if (response.ok) {
+    if (response.ok && !response.headers.get("content-type")?.includes("text/html")) {
       const cache = await caches.open(CACHE_NAME);
       await cache.put(request, response.clone());
     }

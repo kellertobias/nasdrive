@@ -1,3 +1,4 @@
+import { Portrait } from "./PictureViewer";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { apiFetch } from "../api/client";
@@ -68,7 +69,12 @@ export function PicturesNav({
       return <small>Could not load {title.toLowerCase()}</small>;
     if (!library.data || (key === "map" && cities.loading))
       return <small>Loading…</small>;
-    const entries =
+    const entries: {
+      id: string;
+      label: string;
+      count: number;
+      portrait?: React.ReactNode;
+    }[] =
       key === "albums"
         ? library.data.albums.map((a) => ({
             id: a.name,
@@ -80,6 +86,7 @@ export function PicturesNav({
               id: p.face.id,
               label: p.label,
               count: p.count,
+              portrait: <Portrait root={root!} {...p} />,
             }))
           : cities.groups.map((c) => ({
               id: c.id,
@@ -96,18 +103,22 @@ export function PicturesNav({
               : "No albums"}
         </small>
       );
-    return entries.map(({ id, label, count }) => (
-      <a
-        key={id}
-        href={pictureUrl(key, id)}
-        title={label}
-        aria-current={section === key && current === id ? "page" : undefined}
-        onClick={navigate(key, id)}
-      >
-        <span>{label}</span>
-        <small aria-hidden="true">{count}</small>
-      </a>
-    ));
+    return entries.map((entry) => {
+      const { id, label, count } = entry;
+      return (
+        <a
+          key={id}
+          href={pictureUrl(key, id)}
+          title={label}
+          aria-current={section === key && current === id ? "page" : undefined}
+          onClick={navigate(key, id)}
+        >
+          {entry.portrait}
+          <span>{label}</span>
+          <small aria-hidden="true">{count}</small>
+        </a>
+      );
+    });
   }
   return (
     <div

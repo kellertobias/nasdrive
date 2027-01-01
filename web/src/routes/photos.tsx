@@ -1,3 +1,9 @@
+import {
+  PersonInfo,
+  PictureDetails,
+  PicturePicker,
+  type Picker,
+} from "../components/PictureInspector";
 import { PictureTimeline } from "../components/PictureTimeline";
 import {
   captureTime,
@@ -199,6 +205,7 @@ function Gallery({
   const [album, setAlbum] = useState(
     section === "albums" ? params.get("album") || "" : "",
   );
+  const [picker, setPicker] = useState<Picker>();
   const [person, setPerson] = useState(
     section === "people" ? params.get("person") || "" : "",
   );
@@ -206,7 +213,10 @@ function Gallery({
     section === "map" ? mapSelection(params) : "",
   );
   const camera = useRef<MapCamera | null>(null);
-  const [pickedSpot, setPickedSpot] = useState<{ id: string; paths: Set<string> }>();
+  const [pickedSpot, setPickedSpot] = useState<{
+    id: string;
+    paths: Set<string>;
+  }>();
   const spot = city.startsWith("spot:");
   const overview = section === "map" && !city;
   const placeDetail = section === "map" && !!city;
@@ -226,6 +236,16 @@ function Gallery({
   }
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  // Keep the grid under the pointer until a possible double click has landed.
+  const selecting = selected.length > 0;
+  const [inspecting, setInspecting] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setInspecting(selecting),
+      selecting ? 320 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [selecting]);
   const [viewer, setViewer] = useState("");
   useEffect(() => {
     function restoreMap() {
@@ -345,9 +365,10 @@ function Gallery({
     if (hidden.length)
       items = items.filter((p) => !hidden.includes(mediaKind(p)));
     if (section === "map")
-      items = city && !spot
-        ? items.filter((p) => currentCity?.paths.has(p.path))
-        : items.filter(locationOf);
+      items =
+        city && !spot
+          ? items.filter((p) => currentCity?.paths.has(p.path))
+          : items.filter(locationOf);
     if (person)
       items = items.filter((p) => p.faces.some((f) => f.id === person));
     const filtered = Array.from(
@@ -383,16 +404,26 @@ function Gallery({
       return filtered.filter((p) => pickedSpot.paths.has(p.path));
     const zoom = Number(city.split(":")[1]);
     if (!Number.isInteger(zoom) || zoom < 1 || zoom > 19) return [];
-    return clusterPhotos(filtered, zoom).find((s) => s.id === city)?.items ?? [];
+    return (
+      clusterPhotos(filtered, zoom).find((s) => s.id === city)?.items ?? []
+    );
   }, [spot, filtered, city, pickedSpot]);
   const topCities = useMemo(
-    () => section === "map" && !city ? rankCities(cities.groups, visible) : [],
+    () =>
+      section === "map" && !city ? rankCities(cities.groups, visible) : [],
     [section, city, cities.groups, visible],
   );
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
   const index = viewer ? visible.findIndex((p) => p.path === viewer) : -1;
   const focus = visible[index];
   const targets = focus ? [focus.path] : selected;
+  const item =
+    focus ??
+    (selected.length === 1
+      ? (deleted ? data?.deleted : data?.photos)?.find(
+          (p) => p.path === selected[0],
+        )
+      : undefined);
   const sourceList = useQuery({
     queryKey: ["photo-source", sourceRoot, source],
     enabled: source !== null,
@@ -481,7 +512,7 @@ function Gallery({
     );
   }
   useEffect(() => {
-    if (!focus || dialog) return;
+    if (!focus || dialog || picker) return;
     const handler = (event: KeyboardEvent) => {
       if (
         event.target instanceof HTMLInputElement ||
@@ -497,8 +528,8 @@ function Gallery({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [focus, index, visible, dialog, sharing]);
-  async function perform(task: () => Promise<void>) {
+  }, [focus, index, visible, dialog, sharing, picker]);
+  async function perform(task: () => Promise<void>, keepSelection = false) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -507,7 +538,7 @@ function Gallery({
     try {
       await task();
       setDialog(null);
-      setSelected([]);
+      if (!keepSelection) setSelected([]);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -727,23 +758,38 @@ function Gallery({
       )}
       {writable && (
         <>
-          <select
-            aria-label="Add to album"
-            disabled={busy}
-            value=""
-            onChange={(e) => {
-              const name = e.target.value;
-              if (name) void perform(() => edit("add", { name }));
-            }}
-          >
-            <option value="">Add to album…</option>
-            {data?.albums.map((a) => (
-              <option key={a.name}>{a.name}</option>
-            ))}
-          </select>
-          <button disabled={busy} onClick={newAlbum}>
-            New album
+          {item && (
+            <PictureDetails
+              key={[item.path, item.captured, item.kindOverride].join(":")}
+              photo={item}
+              busy={busy}
+              save={(fields) =>
+                void perform(() => edit("details", fields), true)
+              }
+            />
+          )}
+          <button disabled={busy} onClick={() => setPicker("album")}>
+            Add to album
           </button>
+          {item &&
+            currentPerson &&
+            item.faces
+              ?.filter((f) => f.id === person && f.faceId)
+              .slice(0, 1)
+              .map((f) => (
+                <button
+                  key={f.faceId}
+                  disabled={busy || f.key}
+                  onClick={() =>
+                    void perform(
+                      () => change("key_face", { person, face: f.faceId! }),
+                      true,
+                    )
+                  }
+                >
+                  {f.key ? "Key picture" : "Set as key picture"}
+                </button>
+              ))}
           <button
             disabled={busy}
             onClick={() =>
@@ -877,6 +923,30 @@ function Gallery({
     canAnalyze ||
     (active && (canShare || writable)) ||
     (writable && (currentPerson || deleted));
+  const personActions = currentPerson && writable && (
+    <>
+      <button
+        disabled={busy}
+        onClick={() =>
+          setDialog({
+            label: "Name person",
+            initial: currentPerson.face.name,
+            submit: (name) => change("name_person", { person, name }),
+          })
+        }
+      >
+        Name person
+      </button>
+      <button disabled={busy} onClick={() => setPicker("portrait")}>
+        Choose key picture
+      </button>
+      {people.length > 1 && (
+        <button disabled={busy} onClick={() => setPicker("merge")}>
+          Merge person
+        </button>
+      )}
+    </>
+  );
   const gallery = (
     <div className="photos-layout">
       <Sidebar user={user}>
@@ -928,7 +998,8 @@ function Gallery({
                 aria-label={parent}
                 title={parent}
                 onClick={() => {
-                  if (placeDetail && history.state?.picturePlace) history.back();
+                  if (placeDetail && history.state?.picturePlace)
+                    history.back();
                   else show("", section);
                 }}
               >
@@ -1037,54 +1108,7 @@ function Gallery({
                     </button>
                   )}
                   {currentPerson && writable && (
-                    <>
-                      <button
-                        onClick={() =>
-                          setDialog({
-                            label: "Name person",
-                            initial: currentPerson.face.name,
-                            submit: (name) =>
-                              change("name_person", { person, name }),
-                          })
-                        }
-                      >
-                        Name person
-                      </button>
-                      {people.length > 1 && (
-                        <select
-                          aria-label="Merge with"
-                          value=""
-                          onChange={(e) => {
-                            const target = e.target.value,
-                              group = people.find((g) => g.face.id === target);
-                            if (!group) return;
-                            setDialog({
-                              label: "Merge people",
-                              hint:
-                                "Combine this person with " +
-                                group.label +
-                                "? This cannot be undone.",
-                              submit: async () => {
-                                await change("merge_people", {
-                                  person,
-                                  target,
-                                });
-                                show("", "people", target);
-                              },
-                            });
-                          }}
-                        >
-                          <option value="">Merge with…</option>
-                          {people
-                            .filter((g) => g.face.id !== person)
-                            .map((g) => (
-                              <option key={g.face.id} value={g.face.id}>
-                                {g.label}
-                              </option>
-                            ))}
-                        </select>
-                      )}
-                    </>
+                    <div className="compact-person">{personActions}</div>
                   )}
                   {active && writable && (
                     <>
@@ -1147,15 +1171,6 @@ function Gallery({
           {!dialog && !focus && feedback}
           {loadError && <p role="alert">{message(loadError)}</p>}
         </div>
-        {selected.length > 0 && !focus && (
-          <div className="picture-selection">
-            <strong>{selected.length} selected</strong>
-            {actions}
-            <button onClick={() => setSelected([])} aria-label="Clear">
-              <Icon name="x" />
-            </button>
-          </div>
-        )}
         {drag && canDrop && (
           <div className="picture-drop" aria-hidden="true">
             <span>
@@ -1175,22 +1190,37 @@ function Gallery({
                 camera={camera}
                 filter={JSON.stringify([root, search, hidden])}
                 onSpot={({ id, items }) => {
-                  setPickedSpot({ id, paths: new Set(items.map((item) => item.path)) });
+                  setPickedSpot({
+                    id,
+                    paths: new Set(items.map((item) => item.path)),
+                  });
                   show("", "map", id);
                 }}
               />
             </Suspense>
             {topCities.length > 0 && (
               <section className="picture-cities" aria-label="Top cities">
-                <h2 title="Each item counts 5% less per month since capture">Top cities</h2>
+                <h2 title="Each item counts 5% less per month since capture">
+                  Top cities
+                </h2>
                 <div>
                   {topCities.map((place) => (
-                    <button key={place.id} onClick={() => show("", "map", place.id)}>
+                    <button
+                      key={place.id}
+                      onClick={() => show("", "map", place.id)}
+                    >
                       <span>
-                        <Thumb key={place.cover} root={root} path={place.cover} width={160} />
+                        <Thumb
+                          key={place.cover}
+                          root={root}
+                          path={place.cover}
+                          width={160}
+                        />
                       </span>
                       <strong>{place.label}</strong>
-                      <small>{place.count} {place.count === 1 ? "item" : "items"}</small>
+                      <small>
+                        {place.count} {place.count === 1 ? "item" : "items"}
+                      </small>
                     </button>
                   ))}
                 </div>
@@ -1351,8 +1381,9 @@ function Gallery({
                       !e.detail ||
                       window.matchMedia("(pointer:coarse)").matches
                     ) {
-                      if (selected.length) toggle(p.path);
-                      else setViewer(p.path);
+                      if (!e.detail || selectedPaths.has(p.path))
+                        setViewer(p.path);
+                      else toggle(p.path);
                     } else if (e.detail === 1) toggle(p.path);
                   }}
                   aria-label={"Open " + title(p)}
@@ -1388,6 +1419,87 @@ function Gallery({
           </PictureTimeline>
         )}
       </main>
+      {inspecting && selecting && !focus ? (
+        <section className="picture-selection" aria-label="Selection details">
+          <header>
+            <strong>{selected.length} selected</strong>
+            <button onClick={() => setSelected([])} aria-label="Clear">
+              <Icon name="x" />
+            </button>
+          </header>
+          {item && (
+            <>
+              <button
+                className="selection-preview"
+                aria-label="View selected item"
+                onClick={() => setViewer(item.path)}
+              >
+                <Thumb root={root} path={item.path} />
+              </button>
+              <strong>{title(item)}</strong>
+              {item.tags && <small>Tags · {item.tags}</small>}
+              {item.labels && <small>Detected · {item.labels}</small>}
+              {!!item.faces?.length && (
+                <div className="selection-faces">
+                  {item.faces.map((face, i) => (
+                    <button
+                      key={face.faceId ?? i}
+                      onClick={() => show("", "people", face.id)}
+                      title={face.name || "View person"}
+                      aria-label={face.name || "View person"}
+                    >
+                      <Portrait root={root} photo={item} face={face} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          <div className="selection-actions">{actions}</div>
+        </section>
+      ) : currentPerson && !focus ? (
+        <section
+          className="picture-selection person-panel"
+          aria-label="Person details"
+        >
+          <PersonInfo
+            root={root}
+            group={currentPerson}
+            photos={data?.photos ?? []}
+          >
+            {personActions}
+          </PersonInfo>
+        </section>
+      ) : null}
+      {picker && (
+        <PicturePicker
+          key={picker}
+          mode={picker}
+          root={root}
+          albums={data?.albums ?? []}
+          people={people}
+          group={currentPerson}
+          photos={data?.photos ?? []}
+          busy={busy}
+          feedback={feedback}
+          close={() => setPicker(undefined)}
+          choose={(id, create) =>
+            void perform(async () => {
+              if (picker === "album") {
+                if (create) await change("album", { name: id });
+                await edit("add", { name: id });
+                setNotice("Added to " + id);
+              } else if (picker === "portrait")
+                await change("key_face", { person, face: id });
+              else {
+                await change("merge_people", { person, target: id });
+                show("", "people", id);
+              }
+              setPicker(undefined);
+            }, picker === "album")
+          }
+        />
+      )}
       {focus && (
         <PictureViewer
           key={focus.path}
@@ -1604,7 +1716,10 @@ function Gallery({
               const value = String(
                 new FormData(e.currentTarget).get("value") || "",
               ).trim();
-              void perform(() => dialog.submit(value));
+              void perform(
+                () => dialog.submit(value),
+                dialog.label === "Edit tags",
+              );
             }}
           >
             <h2>{dialog.label}</h2>

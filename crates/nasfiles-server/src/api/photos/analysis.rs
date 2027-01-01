@@ -75,9 +75,12 @@ struct Detection {
 }
 
 async fn detect(bytes: &[u8]) -> Result<Vec<Detection>, Status> {
+    infer(bytes, include_str!("faces.py")).await
+}
+async fn infer<T: serde::de::DeserializeOwned>(bytes: &[u8], script: &str) -> Result<T, Status> {
     let models = std::env::var_os("NASDRIVE_FACE_MODELS").ok_or(Status::NOT_IMPLEMENTED)?;
     let mut child = Command::new("python3")
-        .args(["-s", "-c", include_str!("faces.py")])
+        .args(["-s", "-c", script])
         .arg(models)
         .env("PYTHONPATH", "/opt/nasdrive/python")
         .stdin(Stdio::piped())
@@ -180,22 +183,13 @@ fn signature(bytes: &[u8]) -> Option<String> {
     Some(format!("{bits:016x}"))
 }
 
-pub(super) async fn inspect(
+async fn preview(
     state: &AppState,
-    user: &str,
     root: &str,
     path: &str,
     file: &FsPath,
-    scan: bool,
-) -> Result<bool, Status> {
-    let _permit = LIMIT.acquire().await.map_err(internal)?;
-    let mut tags = if state.config.no_server_side_execution {
-        json!({})
-    } else {
-        metadata(file).await
-    };
-    tags["_types"] = json!(1);
-    let thumb = if let Some(cache) = &state.thumb_cache {
+) -> Option<crate::thumb::cache::Thumbnail> {
+    if let Some(cache) = &state.thumb_cache {
         cache
             .get_or_generate(
                 ThumbnailRequest {
@@ -213,7 +207,68 @@ pub(super) async fn inspect(
             .flatten()
     } else {
         None
+    }
+}
+
+pub(super) async fn background(
+    state: &AppState,
+    owner: &str,
+    root: &str,
+    path: &str,
+    file: &FsPath,
+    missing_faces: bool,
+) -> Result<(), Status> {
+    let _permit = LIMIT
+        .try_acquire()
+        .map_err(|_| Status::SERVICE_UNAVAILABLE)?;
+    let thumb = preview(state, root, path, file)
+        .await
+        .ok_or(Status::UNPROCESSABLE_ENTITY)?;
+    let faces = if missing_faces {
+        Some(detect(&thumb.bytes).await?)
+    } else {
+        None
     };
+    let labels: Result<Vec<String>, _> = infer(&thumb.bytes, include_str!("classify.py")).await;
+    // Keep model execution outside the catalogue lock. A manual scan may have won the race.
+    let _guard = guard(owner, root).await;
+    registered(state, owner, root, path).await?;
+    if let Some(faces) = faces {
+        let scanned: i64 = sqlx::query_scalar(
+            "SELECT face_scan FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3",
+        )
+        .bind(owner)
+        .bind(root)
+        .bind(path)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(internal)?;
+        if scanned == 0 {
+            save_faces(state, owner, root, path, faces).await?;
+        }
+    }
+    let labels = labels?.join(", ");
+    sqlx::query("UPDATE photo_library SET content_labels=$1, next_analysis=0 WHERE owner_id=$2 AND root_key=$3 AND path=$4")
+        .bind(if labels.is_empty() {" "} else {&labels}).bind(owner).bind(root).bind(path).execute(&state.pool).await.map_err(internal)?;
+    Ok(())
+}
+
+pub(super) async fn inspect(
+    state: &AppState,
+    user: &str,
+    root: &str,
+    path: &str,
+    file: &FsPath,
+    scan: bool,
+) -> Result<bool, Status> {
+    let _permit = LIMIT.acquire().await.map_err(internal)?;
+    let mut tags = if state.config.no_server_side_execution {
+        json!({})
+    } else {
+        metadata(file).await
+    };
+    tags["_types"] = json!(1);
+    let thumb = preview(state, root, path, file).await;
     let video = path.ends_with(".mp4") || path.ends_with(".mov");
     if let Some(t) = &thumb
         && !video

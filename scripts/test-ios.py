@@ -102,6 +102,14 @@ def smoke(directory):
         for action in [dict(action="register", path=path), dict(action="tags", path=path, tags="travel"),
                        dict(action="album", name="Trip"), dict(action="add", name="Trip", path=path)]:
             request("POST", route, action, device, 204)
+        request("GET", "/assets/missing-build.js", cookie=device, expected=404)
+        request("POST", route, dict(action="details", path=path, date="2025-02-29"), device, 400)
+        request("POST", route, dict(action="details", path=path, kind="video"), device, 400)
+        request("POST", route, dict(action="details", path=path, kind="generated", date="2023-04-15"), device, 204)
+        edited = json.loads(request("GET",route,cookie=device)[0])["photos"][0]
+        assert edited["captured"][:10]=="2023-04-15" and edited["kind"]=="generated" and edited["path"]==path
+        request("POST",route,dict(action="details",path=path,kind=""),device,204)
+        request("POST",route,dict(action="details",path=path,date="2024-02-29"),device,204)
         filter_url = route + "/filter"
         request("PUT", filter_url, {"hiddenKinds": ["screenshot"]}, device, 204)
         server.terminate()
@@ -241,9 +249,27 @@ def smoke(directory):
                 return next(p for p in catalogue()["photos"] if p["path"]==result["path"])["faces"]
             first,second=faces()[:2]
             assert "embedding" not in first and first["id"]!=second["id"]
+            change("key_face",404,person=first["id"],face=second["faceId"])
+            change("key_face",person=first["id"],face=first["faceId"])
+            assert any(f["key"] and f["faceId"]==first["faceId"] for f in faces())
             change("name_person",person=first["id"],name="Test person")
             change("merge_people",person=second["id"],target=first["id"])
             assert {f["name"] for f in faces()}=={"Test person"}
+            if os.environ.get("DRIVE_IDLE_TEST"):
+                import sqlite3
+                with sqlite3.connect(directory / "app.db") as db:
+                    db.execute("DELETE FROM photo_faces WHERE path=?", (result["path"],))
+                    db.execute("UPDATE photo_library SET face_scan=0,content_labels='',next_analysis=0 WHERE path=?", (result["path"],))
+                deadline = time.monotonic() + 85
+                while time.monotonic() < deadline:
+                    with sqlite3.connect(directory / "app.db") as db:
+                        ready = db.execute("SELECT COUNT(*) FROM photo_library WHERE path=? AND face_scan=1 AND content_labels<>''", (result["path"],)).fetchone()[0]
+                    if ready and len(faces()) >= 2:
+                        print("Idle face and content backfill passed")
+                        break
+                    time.sleep(2)
+                else:
+                    raise AssertionError("Idle analysis failed to backfill existing fixture")
             change("forget",path=result["path"])
             print("Local face detection, naming and merging passed")
         if os.environ.get("DRIVE_WEB_TEST"):

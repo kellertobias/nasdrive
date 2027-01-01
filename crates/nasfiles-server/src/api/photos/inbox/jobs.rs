@@ -12,6 +12,9 @@ pub struct Progress {
     #[serde(skip)]
     pub(super) check_until: Option<std::time::Instant>,
     check_seconds: u64,
+    #[serde(skip)]
+    pub(super) started: Option<(std::time::Instant, usize)>,
+    remaining_seconds: Option<u64>,
     pub(super) total: usize,
     pub(super) imported: usize,
     pub(super) deferred: usize,
@@ -24,7 +27,7 @@ pub struct Progress {
 pub struct Scans {
     entries: Arc<StdMutex<HashMap<Key, Progress>>>,
     // Avoid competing video transcodes and large staging copies.
-    worker: Arc<Mutex<()>>,
+    pub(super) worker: Arc<Mutex<()>>,
 }
 
 struct Job {
@@ -46,6 +49,19 @@ impl Scans {
                 .saturating_duration_since(std::time::Instant::now())
                 .as_millis()
                 .div_ceil(1000) as u64;
+        }
+        if report.running
+            && let Some((start, skipped)) = report.started
+        {
+            let done = report.imported + report.failed + report.deferred + report.retained;
+            let processed = done.saturating_sub(skipped);
+            let elapsed = start.elapsed().as_secs_f64();
+            if processed >= 3 && elapsed >= 5.0 {
+                report.remaining_seconds = Some(
+                    (elapsed * report.total.saturating_sub(done) as f64 / processed as f64).ceil()
+                        as u64,
+                );
+            }
         }
         report
     }
@@ -190,4 +206,28 @@ fn scans_are_deduplicated_per_library() {
     assert!(scans.claim(key).is_err());
     assert!(scans.claim(("other".into(), "media".into())).is_ok());
     drop(first);
+}
+
+#[cfg(test)]
+#[test]
+fn estimate_excludes_previously_rejected_items_and_waiting() {
+    let scans = Scans::default();
+    let key = ("owner".into(), "media".into());
+    let _job = scans.claim(key.clone()).unwrap();
+    assert!(scans.status(&key).remaining_seconds.is_none());
+    {
+        let mut entries = scans.entries.lock().unwrap();
+        let progress = entries.get_mut(&key).unwrap();
+        progress.total = 50;
+        progress.failed = 10;
+        progress.imported = 20;
+        progress.started = Some((
+            std::time::Instant::now() - std::time::Duration::from_secs(10),
+            10,
+        ));
+    }
+    assert!(matches!(
+        scans.status(&key).remaining_seconds,
+        Some(10..=12)
+    ));
 }

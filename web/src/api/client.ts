@@ -444,6 +444,7 @@ export interface PictureScan {
   running: boolean;
   phase: "queued" | "discovering" | "checking" | "importing" | "finished";
   check_seconds: number;
+  remaining_seconds?: number | null;
   total: number;
   imported: number;
   deferred: number;

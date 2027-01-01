@@ -10,6 +10,19 @@ import { routeTree } from "./routeTree.gen";
 // paint for every visitor who only wants to browse files.
 import "./styles/globals.css";
 
+// A tab left open across a deployment can reference a retired Vite chunk.
+window.addEventListener("vite:preloadError", (event) => {
+  if (!navigator.onLine) return;
+  const key = "nasdrive-chunk-reload";
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(key)) < 60_000) return;
+    if (!window.confirm("This view could not load. Reload NASDrive to get the latest version? Unsaved edits will be lost.")) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    event.preventDefault();
+    location.reload();
+  } catch { /* Let the error boundary handle restricted browser storage. */ }
+});
+
 interface GlobalErrorBoundaryState {
   error: Error | null;
   info: ErrorInfo | null;

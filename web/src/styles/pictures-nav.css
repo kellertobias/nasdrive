@@ -93,3 +93,4 @@
   color: var(--color-accent);
   font-weight: 600;
 }
+.picture-branch a > .portrait {width:24px;height:24px;flex-shrink:0;margin-right:6px}

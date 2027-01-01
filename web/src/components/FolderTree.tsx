@@ -1,3 +1,4 @@
+import { usePictureSettings } from "../lib/pictureSettings";
 import {PicturesNav} from "./PicturesNav";
 import { useQuery } from "@tanstack/react-query";
 import api from "../api/client";
@@ -87,7 +88,8 @@ function FolderTreeImpl({
   transferJobs = [],
   customLinks = [],
 }: FolderTreeProps) {
-  const { ungrouped, groups } = partitionRoots(roots);
+  const {data: policy} = usePictureSettings();
+  const { ungrouped, groups } = partitionRoots(roots.filter(r => r.kind === "home" || r.key !== policy?.root));
   const renderRoot = (root: Root) => (
     <TreeRoot
       key={root.key}

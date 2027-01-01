@@ -1,5 +1,6 @@
 import {
   lazy,
+  useEffect,
   Suspense,
   useMemo,
   useRef,
@@ -22,13 +23,17 @@ export function Portrait({
 }) {
   const [x, y, w, h] = face.bounds;
   const [aspect, setAspect] = useState(1);
-  const scale = 0.65 / Math.max(w * aspect, h);
+  const [attempt, retry] = useState(0);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(()=>()=>clearTimeout(timer.current),[]);
+  const scale = Math.max(1,1/aspect,0.68 / Math.max(w * aspect, h,0.001));
   return (
     <span className="portrait">
       <img
         loading="lazy"
         alt=""
-        src={api.thumbnailUrl(root, photo.path, 480, undefined, 0, "jpeg")}
+        src={api.thumbnailUrl(root, photo.path, 480, undefined, attempt, "jpeg")}
+        onError={()=>{if(attempt<4)timer.current=window.setTimeout(()=>retry(attempt+1),500*(attempt+1)+Math.random()*800);}}
         onLoad={(e) =>
           setAspect(
             e.currentTarget.naturalWidth / e.currentTarget.naturalHeight,
@@ -37,8 +42,8 @@ export function Portrait({
         style={{
           width: 100 * scale * aspect + "%",
           height: 100 * scale + "%",
-          left: 50 - (x + w / 2) * scale * aspect * 100 + "%",
-          top: 50 - (y + h / 2) * scale * 100 + "%",
+          left: Math.min(0,Math.max(100 - scale * aspect * 100,50 - (x+w/2)*scale*aspect*100))+"%",
+          top: Math.min(0,Math.max(100 - scale * 100,50 - (y+h/2)*scale*100))+"%",
         }}
       />
     </span>
@@ -343,6 +348,7 @@ export function PictureViewer({
           {photo.kind && <p>Type · {mediaKinds[photo.kind]}</p>}
           <p>Uploaded from {photo.device || "an unknown device"}</p>
           {photo.tags && <p>{photo.tags}</p>}
+          {photo.labels && <p>Detected · {photo.labels}</p>}
           <h3>Location</h3>
           {coords ? (
             <>

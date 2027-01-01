@@ -12,6 +12,7 @@ use std::{
 use tokio::{sync::Notify, time::sleep};
 
 mod complete;
+mod idle;
 pub(super) mod jobs;
 pub(super) mod lease;
 const SCAN_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -554,6 +555,7 @@ async fn scan(
     sleep(SETTLE).await;
     progress.check_until = None;
     progress.phase = "importing";
+    progress.started = Some((std::time::Instant::now(), progress.failed));
     update(progress);
     for (drop, cleanup_only) in pending {
         if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool)) {
@@ -602,6 +604,9 @@ async fn scan(
 }
 
 pub fn spawn_inbox(state: AppState) {
+    if analysis::available(&state) {
+        tokio::spawn(idle::run(state.clone()));
+    }
     tokio::spawn(async move {
         let mut previous = HashSet::new();
         // Create missing inboxes on startup/settings changes, but never
