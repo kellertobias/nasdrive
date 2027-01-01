@@ -468,8 +468,9 @@ async function run() {
     const locations = (route) =>
       route.fulfill({ json: { albums: [], deleted: [], photos: points } });
     await page.route("**/api/photos/Photos", locations);
-    await page.goto(url + "/photos#map");
-    await page.reload();
+    // Force a new document for the synthetic catalogue. A second reload
+    // during startup cancels the session requests in WebKit.
+    await page.goto(url + "/photos?fixture=locations#map");
     const stack = button("View 12 items at this location");
     await stack.waitFor();
     assert.equal(await stack.locator("img").count(), 5);
@@ -497,7 +498,6 @@ async function run() {
     await halves.nth(1).waitFor();
     assert.equal(await tile.count(), 0);
     await page.unroute("**/api/photos/Photos", locations);
-    await page.goto(url + "/photos");
     console.log("Zoom-dependent stacks, five previews, location grid, side map and Back passed");
     const main = page.locator(".photos-layout main");
     const month = page.locator(".picture-month");
@@ -537,7 +537,7 @@ async function run() {
       );
       assert.ok((await page.locator("section[data-month]").count()) <= 2);
     };
-    await page.reload();
+    await page.goto(url + "/photos");
     await button("Open Image 0").waitFor();
     await atBottom();
     assert.equal(await tile.last().getAttribute("aria-label"), "Open Image 0");
