@@ -77,3 +77,21 @@ test("merged faces in a single frame count as one picture", () => {
     2,
   );
 });
+
+import { groupLocations, pictureUrl } from "../src/lib/photos.ts";
+test("city navigation groups nearby coordinates, including across the date line", () => {
+  const geo = (path, GPSLatitude, GPSLongitude) => ({path,exif:{GPSLatitude,GPSLongitude}});
+  const groups = groupLocations(
+    [geo("a",51.21,7.1), geo("b",51.2,7.11), geo("c",0,179.9),geo("d",30,10),{path:"no gps"}],
+    [["West",51.2,7],["East",51.2,7.12],["Island",0,-179.9]],
+  );
+  assert.deepEqual(groups.map(g => [g.label,[...g.paths]]), [
+    ["East",["a","b"]],["Island",["c"]],["Other locations",["d"]],
+  ]);
+});
+test("Pictures links preserve nested selections and reserved characters", () => {
+  assert.equal(pictureUrl("albums", "A & B #2"), "/photos?album=A+%26+B+%232#albums");
+  assert.equal(pictureUrl("map", "51,7"), "/photos?city=51%2C7#map");
+  assert.equal(pictureUrl("people","person/1"), "/photos?person=person%2F1#people");
+  assert.equal(pictureUrl("pictures"),"/photos");
+});

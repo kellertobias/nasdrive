@@ -14,6 +14,7 @@ import { transferProgressPercent, useTransferJobs } from "../lib/transferJobs";
 interface TopBarProps {
   user: UserInfo | null;
   currentRoot?: string;
+  search?: React.ReactNode;
   onMobileSidebarToggle?: () => void;
 }
 
@@ -56,7 +57,7 @@ function formatRemainingTime(ms: number | null) {
   return restMinutes > 0 ? `${hours}h ${restMinutes}m left` : `${hours}h left`;
 }
 
-export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
+export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
   const toggleSidebar = useViewStore((s) => s.toggleSidebar);
   const navigate = useNavigate();
   const pathname = useRouterState({
@@ -321,6 +322,7 @@ export function TopBar({ user, onMobileSidebarToggle }: TopBarProps) {
         <AppLogo size={26} wordmarkSize={16} compact />
       </button>
 
+      {search}
       {user && pathname !== "/photos" && (
         <div
           ref={searchRef}

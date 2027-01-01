@@ -58,8 +58,8 @@ export function PictureTypeFilter({
         title={summary}
       >
         <Icon name="sliders" size={16} />
-        Filter by type
-        <Icon name="chevronDown" size={13} />
+        <span className="picture-filter-label">Filter by type</span>
+        <Icon className="picture-filter-label" name="chevronDown" size={13} />
       </button>
       <div
         ref={panel}

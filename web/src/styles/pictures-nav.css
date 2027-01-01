@@ -57,3 +57,39 @@
 .pictures-nav > div:first-child a span {
   color: var(--color-accent);
 }
+.pictures-nav button.nav-disclosure {
+  margin-left: -22px;
+}
+.pictures-nav .picture-branch {
+  margin: 0 6px 4px 60px;
+  padding-left: 6px;
+  border-left: 1px solid var(--color-border);
+}
+.pictures-nav.column .picture-branch {
+  margin-left: 35px;
+}
+.pictures-nav .picture-branch > a,
+.pictures-nav .picture-branch > small {
+  display: flex;
+  padding: 7px 8px;
+  border-radius: 6px;
+}
+.picture-branch a > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pictures-nav .picture-branch small {
+  color: var(--color-fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.picture-branch a:hover {
+  background: var(--color-sidebar-hover);
+}
+.picture-branch a[aria-current="page"] {
+  background: var(--color-sidebar-active);
+  color: var(--color-accent);
+  font-weight: 600;
+}

@@ -34,6 +34,17 @@ async function run() {
     if(process.env.DRIVE_SCREENSHOT)await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".settings.png"});
     const button = (name) => page.getByRole("button", { name, exact: true });
     const modal = page.getByRole("dialog");
+    const more = () => button("More actions").click();
+    const checkGalleryHeight = async () => {
+      const first = await page.locator(".photos-grid article").first().boundingBox();
+      const { width, height } = page.viewportSize();
+      assert.ok(first && first.y > 0 && first.y <= height * 0.25, JSON.stringify({ width, height, first }));
+      assert.ok(await page.locator(".photos-layout main").evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.ok(await button("More actions").locator("svg").isVisible());
+      assert.ok(await button("Filter by type").isVisible());
+      console.log("First tile at " + first.y + "px on " + width + "x" + height);
+    };
     const gallery = page.locator(".photos-layout main");
     const library = url + "/api/photos/Photos";
     const original = (await (await page.request.get(library)).json()).photos[0];
@@ -50,7 +61,7 @@ async function run() {
     await page.getByText("Start your library").waitFor();
     assert.ok(await button("Import").evaluate((el) => el.classList.contains("primary")));
     const shot = "Screenshot 2026-03-24 at 12.30.00.png";
-    const drop = async (size = 32) => {
+    const drop = async (size = 32, target = gallery) => {
       const transfer = await page.evaluateHandle(async ({name,size}) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = size;
@@ -59,11 +70,12 @@ async function run() {
         dt.items.add(new File([blob], name, { type: "image/png" }));
         return dt;
       }, { name: shot, size });
-      await gallery.dispatchEvent("dragover", { dataTransfer: transfer });
-      await page.getByText("Drop to import into Pictures").waitFor();
+      await target.dispatchEvent("dragover", { dataTransfer: transfer });
+      if (target === gallery) await page.getByText("Drop to import into Pictures").waitFor();
+      else await target.locator(".picture-upload-area[data-drag=true]").waitFor();
       const [response] = await Promise.all([
         page.waitForResponse((r) => r.url().startsWith(library + "/import?")),
-        gallery.dispatchEvent("drop", { dataTransfer: transfer }),
+        target.dispatchEvent("drop", { dataTransfer: transfer }),
       ]);
       await transfer.dispose();
       assert.ok(response.ok());
@@ -75,7 +87,13 @@ async function run() {
     assert.equal(uploaded.duplicate, false);
     await button("Open " + shot).waitFor();
     assert.ok(await button("Import").evaluate((el) => !el.classList.contains("primary")));
-    assert.equal((await drop()).duplicate, true);
+    assert.equal(await button("From share").count(), 0);
+    await button("Import").click();
+    await modal.getByText("Drop files here").waitFor();
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".import.png"});
+    assert.equal((await drop(32, modal)).duplicate, true);
+    await modal.waitFor({state:"hidden"});
     await page.getByText(/1 already in the library/).waitFor();
     const filter = button("Filter by type");
     const types = page.getByRole("group", { name: "Picture types" });
@@ -126,25 +144,47 @@ async function run() {
             n.innerText.indexOf("Personal") < n.innerText.indexOf("Pictures"),
         ),
     );
-    await button("From share").click();
+    await button("Import").click();
+    await button("Import from share").click();
     await modal.getByRole("button",{name:"2024",exact:true}).click();
     await modal.getByRole("button",{name:"Show folder in Pictures without copying"}).click();
-    await modal.getByText("Saved folders").waitFor();
+    await modal.getByText("Saved folders", { exact: true }).waitFor();
     await button("Cancel").click();
-    await page.getByText("Source folders (1)").waitFor();
+    await button("Import").click();
+    await button("Import from share").click();
+    await modal.getByText("Saved folders", { exact: true }).waitFor();
+    await button("Cancel").click();
+    await more();
+    await button("Select all").click();
+    await page.getByText("1 selected").waitFor();
+    await button("Clear").click();
     await button("New album").click();
     await modal.getByRole("textbox").fill("Weekend");
     await button("Save").click();
     await page.getByRole("heading", { name: "Weekend" }).waitFor();
-    await page
-      .locator("input[type=file]")
-      .setInputFiles("ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png");
+    await button("Import").click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      modal.getByText("Drop files here").click(),
+    ]);
+    await chooser.setFiles("ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png");
     await page.getByText(/already in the library/).waitFor();
     const tile = page.locator(".photos-tile");
     await tile.waitFor();
     await page.waitForFunction(
       () => document.querySelector(".photos-tile img")?.naturalWidth > 0,
     );
+    const nav = page.locator(".pictures-nav").first();
+    await nav.getByRole("link",{name:"Albums",exact:true}).click();
+    await gallery.locator(".album-grid").getByText("Weekend").waitFor();
+    assert.equal(await nav.getByText("Weekend").count(), 0);
+    assert.equal(await page.locator("aside").getByText("Tags",{exact:true}).count(), 0);
+    await button("Toggle Albums").click();
+    await nav.getByText("Weekend").click();
+    await gallery.getByRole("heading",{name:"Weekend"}).waitFor();
+    await page.reload();
+    await gallery.getByRole("heading",{name:"Weekend"}).waitFor();
+    await button("Toggle Albums").click();
     await button("Filter by type").click();
     await screenshots.uncheck();
     if (process.env.DRIVE_SCREENSHOT)
@@ -157,6 +197,7 @@ async function run() {
     await button("All types").click();
     await tile.waitFor();
     await filter.click();
+    await more();
     await button("Share album").click();
     const [post]=await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/api/shares")),button("Create Link").click()]);
     assert.ok(post.ok());
@@ -194,11 +235,15 @@ async function run() {
       .getByText(/holiday, family/)
       .waitFor();
     await button("Close").click();
+    await more();
     await button("Rename album").click();
     await modal.getByRole("textbox").fill("Summer");
     await button("Save").click();
     await page.getByRole("heading", { name: "Summer" }).waitFor();
-    await page.setViewportSize({ width: 390, height: 844 });
+    for (const [width, height] of [[1280,800],[1024,768],[768,1024],[320,568],[390,844]]) {
+      await page.setViewportSize({ width, height });
+      await checkGalleryHeight();
+    }
     await filter.click();
     const rect = await modal.boundingBox();
     assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 390 && rect.y + rect.height <= 844);
@@ -215,9 +260,15 @@ async function run() {
     );
     if (process.env.DRIVE_SCREENSHOT)
       await page.screenshot({ path: process.env.DRIVE_SCREENSHOT });
+    await more();
     await button("Delete album").click();
     await modal.getByRole("button", { name: "Delete album" }).click();
     await page.getByRole("heading", { name: "Pictures" }).waitFor();
+    await tile.waitFor();
+    await checkGalleryHeight();
+    await page.getByLabel("Switch Pictures view").selectOption("albums");
+    await page.getByRole("heading", { name: "Albums" }).waitFor();
+    await page.getByLabel("Switch Pictures view").selectOption("pictures");
     await tile.waitFor();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByRole("link", { name: "Albums", exact: true }).click();
@@ -234,6 +285,7 @@ async function run() {
     await button("Restore").click();
     await page.getByRole("link", { name: "Pictures", exact: true }).click();
     await tile.waitFor();
+    await checkGalleryHeight();
     if (process.env.DRIVE_SCREENSHOT)
       await page.screenshot({
         path: process.env.DRIVE_SCREENSHOT + ".desktop.png",
@@ -252,18 +304,34 @@ async function run() {
         await page.screenshot({
           path: process.env.DRIVE_SCREENSHOT + ".map.png",
         });
+      await button("Toggle Map").click();
+      const cityLink = nav.getByRole("group",{name:"Cities"}).getByRole("link").first();
+      const city = await cityLink.getAttribute("title");
+      assert.ok(city && city !== "Other locations");
+      await cityLink.click();
+      await gallery.getByRole("heading",{name:city,exact:true}).waitFor();
+      await page.locator(".picture-map canvas").waitFor();
+      await button("Open faces.jpg").waitFor();
+      await button("All locations").click();
       await navigate("People");
-      await page.locator(".people-grid button").first().click();
+      await page.locator(".people-grid button").first().waitFor();
+      await button("Toggle People").click();
+      await nav.getByRole("group",{name:"People"}).getByRole("link").first().click();
+      await more();
       await button("Name person").click();
       await modal.getByRole("textbox").fill("Family");
       await button("Save").click();
       await page.getByRole("heading", { name: "Family" }).waitFor();
+      await more();
       await page.getByLabel("Merge with").selectOption({ index: 1 });
       await button("Merge people").click();
       await button("All people").click();
       await page.waitForFunction(
         () => document.querySelectorAll(".people-grid button").length === 1,
       );
+      await button("Toggle Albums").click();
+      if (process.env.DRIVE_SCREENSHOT)
+        await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".nav.png"});
       await navigate("Pictures");
       await button("Open faces.jpg").dblclick();
       await page.locator(".picture-map.mini canvas").waitFor();

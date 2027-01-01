@@ -124,3 +124,58 @@ export const sections = [
   ["people", "People", "people"],
 ] as const;
 export type Section = "pictures" | (typeof sections)[number][0];
+
+export function pictureUrl(section: Section, id = "") {
+  const key =
+    section === "albums" ? "album" : section === "people" ? "person" : "city";
+  return (
+    "/photos" +
+    (id ? "?" + new URLSearchParams({ [key]: id }) : "") +
+    (section === "pictures" ? "" : "#" + section)
+  );
+}
+
+export type City = [string, number, number];
+export type CityGroup = { id: string; label: string; paths: Set<string> };
+
+// Geotags stay local. The map's place list is sparse, so leave remote
+// locations unassigned rather than labeling them with a distant city.
+export function groupLocations(photos: Photo[], cities: City[]) {
+  const groups = new Map<string, CityGroup>();
+  const bands = new Map<number, City[]>();
+  for (const city of cities) {
+    const band = Math.floor(city[1]);
+    if (!bands.has(band)) bands.set(band, []);
+    bands.get(band)!.push(city);
+  }
+  const radians = Math.PI / 180;
+  const radius = Math.sin(50 / (2 * 6371)) ** 2;
+  for (const photo of photos) {
+    const point = locationOf(photo);
+    if (!point) continue;
+    const [lat, lon] = point;
+    const cosLat = Math.cos(lat * radians);
+    let best = radius;
+    let nearest: City | undefined;
+    for (let b = Math.floor(lat - 0.5); b <= Math.floor(lat + 0.5); b++) {
+      for (const city of bands.get(b) ?? []) {
+        const [, y, x] = city;
+        if (Math.abs(lat - y) > 0.5) continue;
+        const distance =
+          Math.sin(((lat - y) * radians) / 2) ** 2 +
+          cosLat *
+            Math.cos(y * radians) *
+            Math.sin(((lon - x) * radians) / 2) ** 2;
+        if (distance < best) {
+          best = distance;
+          nearest = city;
+        }
+      }
+    }
+    const id = nearest ? nearest[1] + "," + nearest[2] : "other";
+    const label = nearest?.[0] ?? "Other locations";
+    if (!groups.has(id)) groups.set(id, { id, label, paths: new Set() });
+    groups.get(id)!.paths.add(photo.path);
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
+}

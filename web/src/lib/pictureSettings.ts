@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../api/client";
-import type { MediaKind } from "./photos";
+import { useMemo } from "react";
+import {
+  groupLocations,
+  type City,
+  type Photo,
+  type MediaKind,
+} from "./photos";
 export type Source = { root: string; path: string };
 export type Settings = {
   root: string | null;
@@ -56,4 +62,25 @@ export function browserDevice() {
           ? "Safari"
           : "Browser";
   return platform + " · " + browser;
+}
+
+export function useCityGroups(photos: Photo[] | undefined, enabled: boolean) {
+  const cities = useQuery({
+    queryKey: ["picture-cities"],
+    queryFn: async () => (await import("./cities.json")).default as City[],
+    enabled,
+    staleTime: Infinity,
+  });
+  const groups = useMemo(
+    () =>
+      enabled && photos && cities.data
+        ? groupLocations(photos, cities.data)
+        : [],
+    [enabled, photos, cities.data],
+  );
+  return {
+    groups,
+    loading: enabled && cities.isPending,
+    failed: enabled && cities.isError,
+  };
 }
