@@ -1,3 +1,10 @@
+## [1.8.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.7.0...v1.8.0) (2027-01-01)
+
+### Features
+
+* save per-account Pictures filters and streamline drag-and-drop imports ([95c0bef](https://git.tokenet.de/opensource/nasfiles/commit/95c0bef9a2d6288ee7265fec7c1d7e64e754df36))
+* streamline Pictures imports and navigation with a compact gallery toolbar ([a08012c](https://git.tokenet.de/opensource/nasfiles/commit/a08012cffa637240d034a16a210dae9b731761d9))
+
 ## [1.7.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.6.0...v1.7.0) (2027-01-01)
 
 ### Features
