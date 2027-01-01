@@ -312,6 +312,24 @@ def smoke(directory):
                     raise AssertionError("Timed out waiting for Pictures inbox")
                 time.sleep(0.25)
 
+        def scan_inbox(endpoint, changing=None):
+            scan_url = endpoint + "/scan"
+            def status():
+                return json.loads(request("GET", scan_url, cookie=device)[0])
+            started = json.loads(request("POST", scan_url, cookie=device, expected=202)[0])
+            assert started["running"]
+            eventually(lambda: status()["total"] > 0)
+            joined = json.loads(request("POST", scan_url, cookie=device, expected=202)[0])
+            assert joined["running"] and joined["total"] == status()["total"]
+            if changing:
+                time.sleep(6)
+                assert changing.exists()
+                changing.write_bytes(changing.read_bytes() + b"finished")
+            eventually(lambda: not status()["running"], timeout=110)
+            finished = status()
+            assert not finished["error"], finished
+            return finished
+
         if os.environ.get("DRIVE_INBOX_TEST"):
             # Simulate upgrading a server with an existing library but no inbox.
             server.terminate()
@@ -328,9 +346,31 @@ def smoke(directory):
             (inbox / "broken.jpg").write_bytes(b"not an image")
             (inbox / ".temp.png").write_bytes(data + b"hidden")
             (inbox / "nested").mkdir()
-            (inbox / "nested"/"skip.png").write_bytes(data + b"nested")
+            (inbox / "nested" / "inside").mkdir()
+            (inbox / "nested" / "inside" / "copy.png").write_bytes(source_bytes)
+            (inbox / "nested" / "broken.jpg").write_bytes(source_bytes)
+            (inbox / "nested" / "alias").symlink_to(photos / "Folder", target_is_directory=True)
+            (photos / "Folder" / "not-inbox.png").write_bytes(data)
+            (inbox / ".incoming").mkdir()
+            (inbox / ".incoming" / "hidden.png").write_bytes(data)
+            partial = inbox / "moving.png"
+            partial.write_bytes(data + b"still copying")
+            truncated = inbox / "truncated.png"
+            truncated.write_bytes(data[:-6])
             os.utime(drop, (1735905600,1735905600))
-            eventually(lambda: not drop.exists())
+            for method in ["GET", "POST"]:
+                request(method,route+"/scan",cookie=reader_cookie,expected=403)
+                request(method,route+"/scan",cookie=outside,expected=403)
+            finished = scan_inbox(route, changing=partial)
+            assert finished["deferred"] == 1 and finished["failed"] == 2, finished
+            assert finished["imported"] == 3 and not drop.exists(), finished
+            assert partial.exists() and truncated.exists()
+            assert (photos / "Folder" / "not-inbox.png").is_file()
+            assert (inbox / "nested" / "alias").is_symlink()
+            assert (inbox / ".incoming" / "hidden.png").is_file()
+            assert not (inbox / "nested" / "inside" / "copy.png").exists()
+            assert not (inbox / "nested" / "broken.jpg").exists()
+            partial.rename(inbox / "moving.png.part")
             result = next(p for p in catalogue()["photos"] if p["name"] == drop.name)
             assert {p["path"] for p in catalogue()["photos"]} == before_drop | {result["path"]}
             assert result["path"].startswith("2025/01/03/") and result["kind"]=="screenshot"
@@ -343,18 +383,20 @@ def smoke(directory):
             server.wait()
             (inbox / "broken.jpg").write_bytes(data + b"second drop")
             server = start()
-            eventually(lambda: not (inbox / "broken.jpg").exists())
+            finished = scan_inbox(route)
+            assert not (inbox / "broken.jpg").exists() and truncated.exists(), finished
             after = catalogue()
             assert [p["name"] for p in after["photos"] if p["path"] not in before_drop] == ["broken.jpg"]
             assert any(p["path"] == result["path"] for p in after["deleted"])
             assert not drop.exists() and (inbox/"alias.png").is_symlink()
             assert (inbox / ".temp.png").read_bytes() == data + b"hidden"
-            assert (inbox / "nested" / "skip.png").read_bytes() == data + b"nested"
+            assert (inbox / "nested" / "inside").is_dir()
             assert (photos / "arrival.png").read_bytes() == data
             if os.environ.get("DRIVE_MEDIA_TEST"):
                 movie = inbox / "inbox.mp4"
                 movie.write_bytes(video.read_bytes())
-                eventually(lambda: not movie.exists())
+                finished = scan_inbox(route)
+                assert not movie.exists(), finished
                 key = hashlib.sha256(video.read_bytes()).hexdigest()
                 entry = next(p for p in catalogue()["photos"] if p["checksum"] == key)
                 assert (photos / entry["path"]).read_bytes() == video.read_bytes()
@@ -384,7 +426,9 @@ def smoke(directory):
             (personal_inbox / "private.png").write_bytes(data + b"personal drop")
             def personal_photos():
                 return json.loads(request("GET", "/api/photos/~", cookie=device)[0])["photos"]
-            eventually(lambda: not (personal_inbox / "private.png").exists())
+            request("POST",route+"/scan",cookie=device,expected=403)
+            scan_inbox("/api/photos/~")
+            assert not (personal_inbox / "private.png").exists()
             assert any(p["name"] == "private.png" for p in personal_photos())
             assert len(personal_photos()) == 2
             assert json.loads(request("GET","/api/photos/~",cookie=outside)[0])["photos"]==[]

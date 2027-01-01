@@ -124,7 +124,10 @@ async fn album_is_private_and_unlink_preserves_original() {
 
 mod analysis;
 mod inbox;
-pub use inbox::spawn_inbox;
+pub use inbox::{
+    jobs::{Scans, scan_status, start_scan},
+    spawn_inbox,
+};
 mod ingest;
 mod kind;
 pub use ingest::import;

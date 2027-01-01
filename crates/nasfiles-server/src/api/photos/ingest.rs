@@ -236,9 +236,11 @@ pub(super) async fn from_inbox(
     root: &str,
     pending: &inbox::Pending,
 ) -> Result<(), Status> {
-    let (file, modified) = pending.open().await?;
+    let (file, modified, lease) = pending.ready().await?;
+    pending.verify(state, user, root).await?;
+    lease.check()?;
     let options = Options {
-        name: Some(pending.name.clone()),
+        name: Some(pending.filename()?),
         device: Some("NAS · _import".into()),
         date: Some(OffsetDateTime::from(modified).date().to_string()),
         backup_mode: Some(pending.mode.to_owned()),
@@ -251,7 +253,7 @@ pub(super) async fn from_inbox(
         root.to_owned(),
         options,
         body,
-        Some(pending),
+        Some((pending, &lease)),
     )
     .await?;
     Ok(())
@@ -263,7 +265,7 @@ async fn process(
     root: String,
     options: Options,
     body: Body,
-    pending: Option<&inbox::Pending>,
+    pending: Option<(&inbox::Pending, &inbox::lease::Lease)>,
 ) -> Result<Json<Value>, Status> {
     let scope = policy::catalogue(&state.pool, &user.user_id, &root).await?;
     if let Some(expected) = &options.backup_mode {
@@ -382,7 +384,8 @@ async fn process(
         return Err(Status::CONFLICT);
     }
     let lock = guard(&scope, &root).await;
-    if let Some(drop) = pending {
+    if let Some((drop, lease)) = pending {
+        lease.check()?;
         drop.verify(&state, &user, &root).await?;
     }
     let user = &scope;
@@ -436,6 +439,9 @@ async fn process(
         directory(&folder, true).await?;
     }
     let dest = base.join(&path);
+    if let Some((_, lease)) = pending {
+        lease.check()?;
+    }
     let duplicate = match fs::hard_link(&temp, &dest).await {
         Ok(()) => false,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -469,7 +475,8 @@ async fn process(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
-    if let Some(drop) = pending {
+    if let Some((drop, lease)) = pending {
+        lease.check()?;
         drop.record(&mut tx, user, &root, Some(&path)).await?;
     }
     tx.commit().await.map_err(internal)?;

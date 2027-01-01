@@ -126,6 +126,15 @@ async function run() {
     await modal.getByText("Drop files here").waitFor();
     if (process.env.DRIVE_SCREENSHOT)
       await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".import.png"});
+    const scan = modal.getByRole("button", { name: "Scan file system" });
+    const [started] = await Promise.all([
+      page.waitForResponse(r => r.url() === library + "/scan" && r.request().method() === "POST"),
+      scan.click(),
+    ]);
+    assert.equal(started.status(), 202);
+    await modal.getByText("No photos or videos found in _import.").waitFor();
+    assert.ok(await scan.isEnabled());
+    console.log("Manual file system scan and progress passed");
     assert.equal((await drop(32, modal)).duplicate, true);
     await modal.waitFor({state:"hidden"});
     await page.getByText(/1 already in the library/).waitFor();

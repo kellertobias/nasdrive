@@ -169,13 +169,15 @@ function Options({
         <>
           <h3>Automatic imports</h3>
           <p>
-            Drop photos or videos directly into{" "}
+            Drop photos or videos into{" "}
             <strong>
               {s.mode === "personal"
                 ? "Personal/Pictures/_import"
                 : (s.root === "~" ? "Personal" : s.root) + "/_import"}
             </strong>
-            . After verifying the library copy, the server removes the file
+            {" "}or its subfolders. The server scans every 15 minutes. Choose
+            Import → Scan file system to start sooner. Files must be unchanged
+            for at least one minute. After verifying the library copy, the server removes the file
             from this folder. Failed imports stay here.
           </p>
           <h3>Source folders</h3>

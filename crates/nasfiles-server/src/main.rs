@@ -163,6 +163,10 @@ async fn main() -> anyhow::Result<()> {
             "/photos",
             get(api::photos::settings).put(api::photos::select),
         )
+        .route(
+            "/photos/{root}/scan",
+            get(api::photos::scan_status).post(api::photos::start_scan),
+        )
         .route("/photos/{root}/sources", post(api::photos::source))
         .route(
             "/photos/{root}/filter",

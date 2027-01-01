@@ -40,6 +40,9 @@ COPY crates/ crates/
 COPY migrations/ migrations/
 COPY --from=frontend /app/web/dist web/dist
 
+# Only this pathless helper may take a lease on a different UID's open file.
+RUN cc -O2 -Wall -Werror crates/nasfiles-server/src/api/photos/inbox/read-lease.c -o /tmp/nasdrive-read-lease
+
 # Build the real binary
 RUN NASFILES_BUILD_COMMIT="$NASFILES_BUILD_COMMIT" \
     NASFILES_BUILD_DATE="$NASFILES_BUILD_DATE" \
@@ -62,7 +65,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
-        ca-certificates \
+        libcap2-bin ca-certificates \
         ffmpeg \
         poppler-utils \
         python3 libimage-exiftool-perl libglib2.0-0 \
@@ -81,6 +84,8 @@ COPY --from=vision /opt/nasdrive /opt/nasdrive
 ENV NASDRIVE_FACE_MODELS=/opt/nasdrive/models
 
 COPY --from=backend /app/target/release/nasfiles /usr/local/bin/nasfiles
+COPY --from=backend /tmp/nasdrive-read-lease /usr/local/libexec/nasdrive-read-lease
+RUN setcap cap_lease=ep /usr/local/libexec/nasdrive-read-lease
 
 # Default data directory
 RUN mkdir -p /data && chown nasfiles:nasfiles /data

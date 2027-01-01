@@ -11,6 +11,15 @@ use std::{
 };
 use tokio::{sync::Notify, time::sleep};
 
+mod complete;
+pub(super) mod jobs;
+pub(super) mod lease;
+const SCAN_INTERVAL: Duration = Duration::from_secs(15 * 60);
+#[cfg(not(test))]
+const SETTLE: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const SETTLE: Duration = Duration::from_millis(100);
+
 const FOLDER: &str = "_import";
 static RECONFIGURE: Notify = Notify::const_new();
 
@@ -95,14 +104,88 @@ fn stamp(meta: &Metadata) -> Option<String> {
     Some(format!("{}:{:?}", meta.len(), meta.modified().ok()?))
 }
 
+// Keep cleanup relative to the verified parent. Replacing a subfolder
+// with a symlink after the path check must never redirect an unlink.
+#[cfg(unix)]
+fn unlink_verified(source: &FsPath, expected: &str, lease: &lease::Lease) -> Result<(), Status> {
+    use std::{
+        ffi::CString,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        },
+    };
+    let parent = source.parent().ok_or(Status::CONFLICT)?;
+    let dir = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(parent)
+        .map_err(|_| Status::CONFLICT)?;
+    let name =
+        CString::new(source.file_name().ok_or(Status::CONFLICT)?.as_bytes()).map_err(internal)?;
+    // SAFETY: name is a single NUL-terminated component. Both the directory
+    // and the source lease stay alive through the final unlinkat call.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(Status::CONFLICT);
+    }
+    // SAFETY: openat returned a new descriptor owned by this scope.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    if stamp(&file.metadata().map_err(internal)?).as_deref() != Some(expected)
+        || std::fs::canonicalize(source).ok().as_deref() != Some(source)
+    {
+        return Err(Status::CONFLICT);
+    }
+    lease.check()?;
+    // SAFETY: the name and parent descriptor are still valid, as above.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+        return Err(internal(std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn unlink_verified(source: &FsPath, _: &str, lease: &lease::Lease) -> Result<(), Status> {
+    lease.check()?;
+    std::fs::remove_file(source).map_err(internal)
+}
+
 pub(super) struct Pending {
-    pub name: String,
+    // Relative to _import. Only the leaf is the picture’s display name.
+    name: String,
     pub mode: &'static str,
     path: PathBuf,
     stamp: String,
 }
 
 impl Pending {
+    pub(super) fn filename(&self) -> Result<String, Status> {
+        self.path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .map(str::to_owned)
+            .ok_or(Status::CONFLICT)
+    }
+
+    pub(super) async fn ready(&self) -> Result<(fs::File, SystemTime, lease::Lease), Status> {
+        let (file, modified) = self.open().await?;
+        let lease = lease::Lease::acquire(&file).await?;
+        let handle = file.into_std().await;
+        tokio::task::spawn_blocking(move || complete::check(handle))
+            .await
+            .map_err(internal)??;
+        // Reopen at byte zero, and re-check the identity observed at discovery.
+        let (file, _) = self.open().await?;
+        lease.check()?;
+        Ok((file, modified, lease))
+    }
+
     pub(super) async fn open(&self) -> Result<(fs::File, SystemTime), Status> {
         if fs::canonicalize(&self.path).await.ok().as_ref() != Some(&self.path) {
             return Err(Status::CONFLICT);
@@ -140,6 +223,7 @@ impl Pending {
                 .await?
                 .join(&self.name)
                 != self.path
+            || fs::canonicalize(&self.path).await.ok().as_ref() != Some(&self.path)
             || fs::symlink_metadata(&self.path)
                 .await
                 .ok()
@@ -199,18 +283,19 @@ impl Pending {
 
     // A restart or a failed unlink can leave both copies. Only retire the
     // exact source whose successful receipt committed with this active entry.
-    async fn cleanup(&self, state: &AppState, user: &AuthUser, root: &str) -> Result<(), Status> {
+    async fn cleanup(&self, state: &AppState, user: &AuthUser, root: &str) -> Result<bool, Status> {
         self.verify(state, user, root).await?;
         let owner = policy::catalogue(&state.pool, &user.user_id, root).await?;
         let Some((path, checksum)) = self.committed_copy(state, &owner, root).await? else {
             // Never undo a deletion or consume a failed or legacy receipt.
-            return Ok(());
+            return Ok(false);
         };
         let base = fs::canonicalize(writable(state, user, root)?)
             .await
             .map_err(internal)?;
         let dest = original(&base, &path).await?;
         let (source, _) = self.open().await?;
+        let lease = lease::Lease::acquire(&source).await?;
         let limit = source.metadata().await.map_err(internal)?.len();
         let copy = fs::File::open(&dest).await.map_err(internal)?;
         let identity = stamp(&copy.metadata().await.map_err(internal)?).ok_or(Status::CONFLICT)?;
@@ -239,25 +324,26 @@ impl Pending {
         let source = self.path.clone();
         let expected = self.stamp.clone();
         tokio::task::spawn_blocking(move || {
-            for (file, id) in [(&dest, identity), (&source, expected)] {
+            for (file, id) in [(&dest, &identity), (&source, &expected)] {
                 if std::fs::canonicalize(file).ok().as_ref() != Some(file)
                     || std::fs::symlink_metadata(file)
                         .ok()
                         .as_ref()
                         .and_then(stamp)
+                        .as_ref()
                         != Some(id)
                 {
                     return Err(Status::CONFLICT);
                 }
             }
-            std::fs::remove_file(source).map_err(internal)
+            unlink_verified(&source, &expected, &lease)
         })
         .await
         .map_err(internal)??;
         sqlx::query("DELETE FROM picture_inbox WHERE owner_id=$1 AND root_key=$2 AND source_name=$3 AND file_stamp=$4")
             .bind(owner).bind(root).bind(&self.name).bind(&self.stamp)
             .execute(&state.pool).await.map_err(internal)?;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -318,95 +404,179 @@ fn awake(state: &AppState) -> HashSet<String> {
     spinning_hdd_pools(Some(path), &config.search_hdd_pools)
 }
 
-async fn scan(state: &AppState, id: &str, root: &str, mode: &'static str) -> Result<(), Status> {
+fn candidates(dir: PathBuf, mode: &'static str) -> Result<Vec<Pending>, Status> {
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)]
+    let device = fs::symlink_metadata(&dir).map_err(internal)?.dev();
+    let mut folders = vec![dir.clone()];
+    let mut pending = Vec::new();
+    #[cfg(unix)]
+    let mut visited = HashSet::new();
+    while let Some(folder) = folders.pop() {
+        if fs::canonicalize(&folder).ok().as_ref() != Some(&folder) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&folder) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        #[cfg(unix)]
+        if meta.dev() != device || !visited.insert(meta.ino()) {
+            continue;
+        }
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(internal(error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(internal)?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.')
+                || name.contains(['/', '\\'])
+                || name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            // DirEntry::metadata never follows a symlink.
+            let Ok(meta) = entry.metadata() else { continue };
+            #[cfg(unix)]
+            if meta.dev() != device {
+                continue;
+            }
+            let path = entry.path();
+            if meta.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if !supported(&name) {
+                continue;
+            }
+            let Some(stamp) = stamp(&meta) else { continue };
+            let relative = path
+                .strip_prefix(&dir)
+                .map_err(internal)?
+                .to_str()
+                .ok_or(Status::BAD_REQUEST)?
+                .to_owned();
+            pending.push(Pending {
+                name: relative,
+                path,
+                stamp,
+                mode,
+            });
+        }
+    }
+    Ok(pending)
+}
+
+async fn scan(
+    state: &AppState,
+    id: &str,
+    root: &str,
+    mode: &'static str,
+    progress: &mut jobs::Progress,
+    update: impl Fn(&jobs::Progress),
+) -> Result<(), Status> {
+    if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool)) {
+        return Err(Status::LOCKED);
+    }
     let user = load_user(&state.pool, &state.config, id)
         .await
         .map_err(|_| Status::FORBIDDEN)?;
+    let policy = policy::configured(&state.pool).await?;
+    if policy::mode(policy.as_deref()) != mode
+        || !selected(state, id, root, policy.as_deref()).await?
+    {
+        return Err(Status::FORBIDDEN);
+    }
     let dir = ensure(state, &user, root, mode).await?;
     let owner = policy::catalogue(&state.pool, id, root).await?;
-    let mut entries = fs::read_dir(&dir).await.map_err(internal)?;
-    let mut pending = Vec::new();
-    let mut known = None;
-    while let Some(entry) = entries.next_entry().await.map_err(internal)? {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !supported(&name) {
-            continue;
-        }
-        let Ok(meta) = entry.metadata().await else {
-            continue;
-        };
-        let Some(stamp) = stamp(&meta) else { continue };
-        if known.is_none() {
-            let receipts = sqlx::query_as::<_, (String, String, Option<String>)>(
-                "SELECT source_name,file_stamp,imported_path FROM picture_inbox WHERE owner_id=$1 AND root_key=$2",
-            )
-            .bind(&owner)
-            .bind(root)
-            .fetch_all(&state.pool)
-            .await
-            .map_err(internal)?;
-            known = Some(
-                receipts
-                    .into_iter()
-                    .map(|(name, stamp, path)| (name, (stamp, path)))
-                    .collect::<HashMap<_, _>>(),
-            );
-        }
-        let cleanup_only = match known.as_ref().and_then(|k| k.get(&name)) {
-            Some((prior, path)) if prior == &stamp => {
-                if path.is_none() {
-                    continue;
-                }
-                true
-            }
-            _ => false,
-        };
-        pending.push((
-            Pending {
-                name,
-                path: entry.path(),
-                stamp,
-                mode,
-            },
-            cleanup_only,
-        ));
-    }
+    let pending = tokio::task::spawn_blocking(move || candidates(dir, mode))
+        .await
+        .map_err(internal)??;
     if pending.is_empty() {
         return Ok(());
     }
-    // All candidates share one quiet period. Ingest streams one file at a time
-    // and checks this identity again both before reading and before publishing.
-    sleep(Duration::from_secs(4)).await;
+    let receipts = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT source_name,file_stamp,imported_path FROM picture_inbox WHERE owner_id=$1 AND root_key=$2",
+    ).bind(&owner).bind(root).fetch_all(&state.pool).await.map_err(internal)?;
+    let known: HashMap<_, _> = receipts
+        .into_iter()
+        .map(|(name, stamp, path)| (name, (stamp, path)))
+        .collect();
+    let pending: Vec<_> = pending
+        .into_iter()
+        .filter_map(|drop| {
+            let cleanup_only = match known.get(&drop.name) {
+                Some((prior, path)) if prior == &drop.stamp => {
+                    if path.is_none() {
+                        progress.failed += 1;
+                        return None;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            Some((drop, cleanup_only))
+        })
+        .collect();
+    progress.total = pending.len() + progress.failed;
+    update(progress);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    // One settling interval per snapshot, never one per file. A manual
+    // request only changes when we start, not these safety checks.
+    sleep(SETTLE).await;
     for (drop, cleanup_only) in pending {
-        if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool))
-            || policy::configured(&state.pool)
-                .await?
-                .as_deref()
-                .is_some_and(|key| key != root)
+        if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool)) {
+            return Err(Status::LOCKED);
+        }
+        if policy::configured(&state.pool)
+            .await?
+            .as_deref()
+            .is_some_and(|key| key != root)
         {
-            break;
+            return Err(Status::FORBIDDEN);
         }
         if !cleanup_only {
             match ingest::from_inbox(state, &user, root, &drop).await {
                 Ok(()) => tracing::info!("Imported media from Pictures _import"),
-                Err(Status::CONFLICT) => continue,
+                Err(Status::CONFLICT) => {
+                    progress.deferred += 1;
+                    update(progress);
+                    continue;
+                }
                 Err(status) if status.is_client_error() && status != Status::FORBIDDEN => {
                     // Leave rejected files in place. Retry on replacement or modification.
                     let mut tx = state.pool.begin().await.map_err(internal)?;
                     drop.record(&mut tx, &owner, root, None).await?;
                     tx.commit().await.map_err(internal)?;
                     tracing::warn!(%status, "Skipped unsupported or invalid Pictures _import item");
+                    progress.failed += 1;
+                    update(progress);
                     continue;
                 }
                 Err(status) => return Err(status),
             }
         }
         // Never classify cleanup failures as import failures or re-ingest.
-        if let Err(status) = drop.cleanup(state, &user, root).await {
-            tracing::warn!(%status, "Kept Pictures _import source after cleanup check");
+        match drop.cleanup(state, &user, root).await {
+            Ok(true) => progress.imported += 1,
+            Ok(false) => progress.retained += 1,
+            Err(status) => {
+                progress.retained += 1;
+                tracing::warn!(%status, "Kept Pictures _import source after cleanup check");
+            }
         }
+        update(progress);
     }
     Ok(())
 }
@@ -414,19 +584,28 @@ async fn scan(state: &AppState, id: &str, root: &str, mode: &'static str) -> Res
 pub fn spawn_inbox(state: AppState) {
     tokio::spawn(async move {
         let mut previous = HashSet::new();
+        // Create missing inboxes on startup/settings changes, but never
+        // interpret a restart as permission to skip the normal interval.
+        if let Err(status) = visit(&state, &mut previous, false).await {
+            tracing::warn!(%status, "Could not prepare Pictures inboxes");
+        }
         loop {
-            if let Err(status) = sweep(&state, &mut previous).await {
+            let import = tokio::select! {
+                _ = sleep(SCAN_INTERVAL) => true,
+                _ = RECONFIGURE.notified() => { previous.clear(); false },
+            };
+            if let Err(status) = visit(&state, &mut previous, import).await {
                 tracing::warn!(%status, "Could not check Pictures inboxes");
-            }
-            tokio::select! {
-                _ = sleep(Duration::from_secs(10)) => (),
-                _ = RECONFIGURE.notified() => previous.clear(),
             }
         }
     });
 }
 
-async fn sweep(state: &AppState, previous: &mut HashSet<String>) -> Result<(), Status> {
+async fn visit(
+    state: &AppState,
+    previous: &mut HashSet<String>,
+    import: bool,
+) -> Result<(), Status> {
     let policy = policy::configured(&state.pool).await?;
     let mode = policy::mode(policy.as_deref());
     let targets = targets(state, policy.as_deref()).await?;
@@ -442,11 +621,21 @@ async fn sweep(state: &AppState, previous: &mut HashSet<String>) -> Result<(), S
         {
             continue;
         }
-        if let Err(status) = scan(state, &id, &root, mode).await {
+        if !import {
+            if let Ok(user) = load_user(&state.pool, &state.config, &id).await
+                && let Err(status) = ensure(state, &user, &root, mode).await
+            {
+                tracing::warn!(%status, "Could not prepare Pictures inbox");
+            }
+            continue;
+        }
+        if let Err(status) = jobs::scheduled(state, &id, &root, mode).await {
             tracing::warn!(%status, "Could not scan Pictures _import");
         }
     }
-    *previous = spinning;
+    if import {
+        *previous = spinning;
+    }
     Ok(())
 }
 
@@ -480,6 +669,31 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recursive_inbox_keeps_receipts_distinct_and_blocks_replaced_parents()
+    -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join(FOLDER);
+        for folder in ["a", "b/deep", ".partial/skip", "a/.partial"] {
+            fs::create_dir_all(root.join(folder)).await?;
+            fs::write(root.join(folder).join("IMG.png"), b"example").await?;
+        }
+        fs::symlink(&root, root.join("loop")).await?;
+        fs::symlink(temp.path(), root.join("link")).await?;
+        let mut files = candidates(root.clone(), "shared").unwrap();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].name, "a/IMG.png");
+        assert_eq!(files[1].name, "b/deep/IMG.png");
+        assert_eq!(files[1].filename().unwrap(), "IMG.png");
+        let moved = temp.path().join("outside");
+        fs::rename(root.join("a"), &moved).await?;
+        fs::symlink(&moved, root.join("a")).await?;
+        assert!(matches!(files[0].open().await, Err(Status::CONFLICT)));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn imports_once_and_respects_disabled_policy() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -508,14 +722,21 @@ mod tests {
             sqlx::query(sql).execute(&state.pool).await?;
         }
         let mut previous = HashSet::new();
-        sweep(&state, &mut previous).await.unwrap();
+        visit(&state, &mut previous, true).await.unwrap();
         let drop = base.join(FOLDER).join("photo.png");
         image::RgbImage::new(8, 8).save(&drop)?;
         let bytes = fs::read(&drop).await?;
         let invalid = base.join(FOLDER).join("bad.jpg");
         fs::write(&invalid, b"not an image").await?;
         fs::copy(&drop, base.join(FOLDER).join("copy.png")).await?;
-        sweep(&state, &mut previous).await.unwrap();
+        let nested = base.join(FOLDER).join("camera/roll");
+        fs::create_dir_all(&nested).await?;
+        fs::copy(&drop, nested.join("bad.jpg")).await?;
+        visit(&state, &mut previous, false).await.unwrap();
+        assert!(drop.exists());
+        visit(&state, &mut previous, true).await.unwrap();
+        assert!(!nested.join("bad.jpg").exists());
+        assert!(nested.is_dir());
         let files = sqlx::query_scalar::<_, String>("SELECT path FROM photo_library")
             .fetch_all(&state.pool)
             .await?;
@@ -546,7 +767,7 @@ mod tests {
         sqlx::query("UPDATE photo_library SET deleted_at=123")
             .execute(&state.pool)
             .await?;
-        sweep(&state, &mut previous).await.unwrap();
+        visit(&state, &mut previous, true).await.unwrap();
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT deleted_at FROM photo_library")
                 .fetch_one(&state.pool)
@@ -557,7 +778,7 @@ mod tests {
         sqlx::query("UPDATE photo_library SET deleted_at=0")
             .execute(&state.pool)
             .await?;
-        sweep(&state, &mut previous).await.unwrap();
+        visit(&state, &mut previous, true).await.unwrap();
         assert!(!drop.exists());
         assert_eq!(fs::read(&dest).await?, bytes);
         assert_eq!(fs::read(&invalid).await?, b"not an image");
@@ -568,7 +789,7 @@ mod tests {
             .execute(&state.pool)
             .await?;
         fs::rename(base.join(FOLDER), base.join("paused")).await?;
-        sweep(&state, &mut previous).await.unwrap();
+        visit(&state, &mut previous, true).await.unwrap();
         assert!(!base.join(FOLDER).exists());
         Ok(())
     }

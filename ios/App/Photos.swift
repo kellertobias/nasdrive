@@ -380,8 +380,66 @@ private struct TopCities: View {
     }
 }
 
+private struct InboxScan: Decodable {
+    let running: Bool
+    let total, imported, deferred, failed, retained: Int
+    let error: String?
+
+    var message: String {
+        if let error { return error }
+        let done = imported + deferred + failed + retained
+        if running && done == 0 {
+            return total == 0 ? "Scanning _import and its subfolders…" : "Checking \(total) files for at least one minute…"
+        }
+        if total == 0 { return "No photos or videos found in _import." }
+        var counts = [running ? "Scanning \(done) of \(total)" : "Scan complete", "\(imported) imported"]
+        if deferred > 0 { counts.append("\(deferred) deferred") }
+        if failed > 0 { counts.append("\(failed) failed") }
+        if retained > 0 { counts.append("\(retained) kept in _import") }
+        return counts.joined(separator: " · ")
+    }
+}
+
 struct PhotosView: View {
     @EnvironmentObject var model: Library
+    @State private var scanning = false
+    @State private var scanMessage = ""
+    @State private var scanTask: Task<Void, Never>?
+
+    private func scanInbox() {
+        guard let drive = model.drive, !scanning, writable else { return }
+        let root = model.photoRoot
+        scanning = true
+        scanMessage = "Scanning _import and its subfolders…"
+        scanTask = Task {
+            defer { if !Task.isCancelled { scanning = false } }
+            do {
+                var method = "POST"
+                while !Task.isCancelled {
+                    let data = try await drive.send(["api", "photos", root, "scan"], method).0
+                    guard !Task.isCancelled, model.drive?.account == drive.account, model.photoRoot == root else { return }
+                    let scan = try JSONDecoder().decode(InboxScan.self, from: data)
+                    scanMessage = scan.message
+                    if !scan.running {
+                        try await model.reloadPhotos()
+                        return
+                    }
+                    method = "GET"
+                    try await Task.sleep(for: .seconds(4))
+                }
+            } catch {
+                if !Task.isCancelled { scanMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private func stopScanUpdates() {
+        scanTask?.cancel()
+        scanTask = nil
+        scanning = false
+        scanMessage = ""
+    }
+
     @State private var picking = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var album = ""
@@ -894,6 +952,13 @@ struct PhotosView: View {
         return ScrollView {
             albumStrip
             collections(items)
+            if !scanMessage.isEmpty {
+                HStack {
+                    if scanning { ProgressView() }
+                    Text(scanMessage).font(.footnote)
+                    if !scanning { Button("Dismiss") { scanMessage = "" } }
+                }.padding()
+            }
             if model.importing || model.syncing || model.updatingPhotos {
                 HStack {
                     ProgressView()
@@ -975,6 +1040,8 @@ struct PhotosView: View {
                         Button("Photo Library", systemImage: "photo") { picking = true }
                         Button("Import from Files", systemImage: "folder") { importing = true }
                         Button("Import from share", systemImage: "externaldrive") { browse = true }
+                        Button("Scan file system", systemImage: "folder.badge.magnifyingglass") { scanInbox() }
+                            .disabled(scanning)
                         Button("New album", systemImage: "rectangle.stack.badge.plus") {
                             name = ""
                             prompt = .create
@@ -1049,11 +1116,13 @@ struct PhotosView: View {
         ) {
             detail
         }
+        .onDisappear { stopScanUpdates() }
         .onChange(of: model.photoRoot) { _, _ in
+            stopScanUpdates()
             filterOverride = nil
             show()
         }
-        .onChange(of: model.key) { _, _ in filterOverride = nil }
+        .onChange(of: model.key) { _, _ in stopScanUpdates(); filterOverride = nil }
         .onChange(of: hiddenKinds) { _, _ in
             selected = []
             focused = ""
@@ -1145,7 +1214,7 @@ private struct ShareSource: View {
                 }.disabled(items.isEmpty)
             } footer: {
                 Text(
-                    "Copies media into the selected library. Everyone with library access can see the copies. Only the automatic _import folder removes files after import. Subfolders are excluded."
+                    "Copies media into the selected library. Everyone with library access can see the copies. This picker excludes subfolders. Scan file system imports from _import and its subfolders, removing only verified copies."
                 )
             }
             ForEach(files.filter(\.folder)) { folder in

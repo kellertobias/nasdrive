@@ -13,6 +13,7 @@ use webauthn_rs::prelude::Webauthn;
 /// Shared application state available to all handlers via axum's State extractor.
 #[derive(Clone)]
 pub struct AppState {
+    pub picture_scans: crate::api::photos::Scans,
     pub device_grants: crate::api::device::Grants,
     pub config: Arc<AppConfig>,
     pub pool: AnyPool,
@@ -42,6 +43,7 @@ impl AppState {
         };
 
         Ok(Self {
+            picture_scans: Default::default(),
             device_grants: Default::default(),
             media_preview: MediaPreviewService::new(config.media_preview_max_concurrent_transcodes),
             search: SearchService::new(config.clone()),
