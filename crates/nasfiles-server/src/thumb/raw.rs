@@ -13,6 +13,32 @@ pub async fn generate(
     max_alloc: u64,
 ) -> Result<Option<Vec<u8>>, ThumbError> {
     let result = tokio::time::timeout(Duration::from_secs(20), async {
+        // Debian's dcraw_emu does not implement dcraw's -e -c extraction.
+        // Prefer a camera-provided preview over developing the whole RAW.
+        for tag in ["-PreviewImage", "-JpgFromRaw"] {
+            let mut cmd = Command::new("exiftool");
+            cmd.args(["-config", "", "-b", tag]).arg(source_path);
+            if let Some(out) = process::output_with_timeout(
+                cmd,
+                Duration::from_secs(6),
+                "RAW preview",
+                source_path,
+            )
+            .await?
+                && out.status.success()
+                && out.stdout.starts_with(&[0xff, 0xd8])
+                && let Ok(Some(bytes)) = resize_preview(
+                    out.stdout,
+                    width,
+                    max_image_width,
+                    max_image_height,
+                    max_alloc,
+                )
+                .await
+            {
+                return Ok(Some(bytes));
+            }
+        }
         if let Some(bytes) = run_dcraw(source_path, &["-e", "-c"]).await? {
             match resize_preview(bytes, width, max_image_width, max_image_height, max_alloc).await {
                 Ok(thumb) => return Ok(thumb),

@@ -74,6 +74,7 @@ fn supported(name: &str) -> bool {
                 | "tif"
                 | "tiff"
                 | "gif"
+                | "m4v"
                 | "mp4"
                 | "mov"
         )
@@ -174,17 +175,17 @@ impl Pending {
             .ok_or(Status::CONFLICT)
     }
 
-    pub(super) async fn ready(&self) -> Result<(fs::File, SystemTime, lease::Lease), Status> {
+    pub(super) async fn ready(&self) -> Result<(fs::File, SystemTime, lease::Lease, bool), Status> {
         let (file, modified) = self.open().await?;
         let lease = lease::Lease::acquire(&file).await?;
         let handle = file.into_std().await;
-        tokio::task::spawn_blocking(move || complete::check(handle))
+        let verify_movie = tokio::task::spawn_blocking(move || complete::check(handle))
             .await
             .map_err(internal)??;
         // Reopen at byte zero, and re-check the identity observed at discovery.
         let (file, _) = self.open().await?;
         lease.check()?;
-        Ok((file, modified, lease))
+        Ok((file, modified, lease, verify_movie))
     }
 
     pub(super) async fn open(&self) -> Result<(fs::File, SystemTime), Status> {
@@ -253,7 +254,11 @@ impl Pending {
         .bind(owner)
         .bind(root)
         .bind(&self.name)
-        .bind(&self.stamp)
+        .bind(if imported_path.is_none() {
+            format!("rejected-v2:{}", self.stamp)
+        } else {
+            self.stamp.clone()
+        })
         .bind(imported_path)
         .execute(&mut **tx)
         .await
@@ -531,13 +536,13 @@ async fn scan(
         .into_iter()
         .filter_map(|drop| {
             let cleanup_only = match known.get(&drop.name) {
-                Some((prior, path)) if prior == &drop.stamp => {
-                    if path.is_none() {
-                        progress.failed += 1;
-                        return None;
-                    }
-                    true
+                Some((prior, None))
+                    if prior.strip_prefix("rejected-v2:") == Some(drop.stamp.as_str()) =>
+                {
+                    progress.failed += 1;
+                    return None;
                 }
+                Some((prior, Some(_))) if prior == &drop.stamp => true,
                 _ => false,
             };
             Some((drop, cleanup_only))

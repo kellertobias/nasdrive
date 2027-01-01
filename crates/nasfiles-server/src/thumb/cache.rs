@@ -83,6 +83,16 @@ pub struct ThumbnailCache {
 }
 
 impl ThumbnailCache {
+    async fn slot(&self) -> Result<tokio::sync::SemaphorePermit<'_>, ThumbError> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            self.generation_slots.acquire(),
+        )
+        .await
+        .map_err(|_| ThumbError::Busy)?
+        .map_err(|_| ThumbError::Busy)
+    }
+
     pub fn new(cache_dir: PathBuf, max_concurrent_generations: usize) -> Self {
         Self {
             storage: Arc::new(ThumbnailStorage::new(cache_dir)),
@@ -217,13 +227,9 @@ impl ThumbnailCache {
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone();
 
-        let _guard = match lock.try_lock() {
-            Ok(guard) => guard,
-            Err(_) => {
-                tracing::debug!("thumbnail generation already active for key {key}");
-                return Err(ThumbError::Busy);
-            }
-        };
+        let _guard = tokio::time::timeout(std::time::Duration::from_secs(8), lock.lock())
+            .await
+            .map_err(|_| ThumbError::Busy)?;
 
         if let Some(bytes) = self
             .storage
@@ -236,18 +242,15 @@ impl ThumbnailCache {
             }));
         }
 
-        let _slot = self
-            .generation_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| ThumbError::Busy)?;
+        // Absorb bursts from visible thumbnails without increasing concurrency.
+        let _slot = self.slot().await?;
 
         let thumb_bytes = match kind {
             ThumbnailKind::Heif => {
                 img_thumb::heif(request.source_path, request.width, config).await?
             }
             ThumbnailKind::Image => {
-                img_thumb::generate(
+                let result = img_thumb::generate(
                     request.source_path,
                     request.width,
                     format,
@@ -255,7 +258,30 @@ impl ThumbnailCache {
                     config.thumbnail_max_image_height,
                     config.thumbnail_max_image_alloc,
                 )
-                .await?
+                .await;
+                if result.is_err()
+                    && request
+                        .source_path
+                        .extension()
+                        .and_then(|v| v.to_str())
+                        .is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+                        })
+                    && !config.no_server_side_execution
+                {
+                    img_thumb::reduced(
+                        request.source_path,
+                        false,
+                        request.width,
+                        format,
+                        config.thumbnail_max_image_width,
+                        config.thumbnail_max_image_height,
+                        config.thumbnail_max_image_alloc,
+                    )
+                    .await?
+                } else {
+                    result?
+                }
             }
             ThumbnailKind::Video => vid_thumb::generate(request.source_path, request.width).await?,
             ThumbnailKind::Audio => {
@@ -382,11 +408,7 @@ impl ThumbnailCache {
             Err(_) => return Err(ThumbError::Busy),
         };
 
-        let _slot = self
-            .generation_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| ThumbError::Busy)?;
+        let _slot = self.slot().await?;
 
         let thumb_bytes = generator.await?;
         if let Some(ref bytes) = thumb_bytes {
@@ -481,7 +503,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn generation_slots_fail_fast_when_busy() {
+    async fn generation_slots_queue_bursts_without_exceeding_limit() {
         let data_dir = tempfile::tempdir().unwrap();
         let cache = ThumbnailCache::new(data_dir.path().join("thumbs"), 1);
         let first = data_dir.path().join("first.jpg");
@@ -520,14 +542,7 @@ mod tests {
 
         let (a, b) = tokio::join!(run_one(first, "first.jpg"), run_one(second, "second.jpg"));
         let results = [a.unwrap(), b.unwrap()];
-        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
-        assert_eq!(
-            results
-                .iter()
-                .filter(|result| matches!(result, Err(ThumbError::Busy)))
-                .count(),
-            1
-        );
+        assert!(results.iter().all(Result::is_ok));
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }
 

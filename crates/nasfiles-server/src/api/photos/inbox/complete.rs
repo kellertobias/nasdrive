@@ -3,16 +3,17 @@
 use super::Status;
 use std::io::{Read, Seek, SeekFrom};
 
-pub(super) fn check(mut file: std::fs::File) -> Result<(), Status> {
+pub(super) fn check(mut file: std::fs::File) -> Result<bool, Status> {
     let bad = Status::UNPROCESSABLE_ENTITY;
     let end = file.metadata().map_err(super::internal)?.len();
     let mut header = [0; 12];
     file.read_exact(&mut header).map_err(|_| bad)?;
-    if &header[4..8] == b"ftyp" {
+    if matches!(&header[4..8], b"ftyp" | b"wide") {
         // Do not return at moov/meta: a fast-start movie may have a complete
         // header before even the first byte of a multi-gigabyte mdat.
         let mut pos = 0u64;
         let mut has_data = false;
+        let mut has_movie = false;
         for _ in 0..65536 {
             if pos == end {
                 break;
@@ -32,8 +33,20 @@ pub(super) fn check(mut file: std::fs::File) -> Result<(), Status> {
                 n => (u64::from(n), 8),
             };
             if len < prefix || len > end - pos {
+                // Older cameras and encoders sometimes append opaque padding
+                // after the complete movie. Never relax a real box boundary.
+                // Require a separate full decode of the staged snapshot.
+                if has_data
+                    && has_movie
+                    && end - pos <= 256 * 1024
+                    && !kind.iter().any(u8::is_ascii_alphabetic)
+                    && kind.iter().any(|b| !b.is_ascii_graphic())
+                {
+                    return Ok(true);
+                }
                 return Err(bad);
             }
+            has_movie |= &kind == b"moov" && len > prefix;
             has_data |= &kind == b"mdat" && len > prefix;
             pos += len;
         }
@@ -64,7 +77,7 @@ pub(super) fn check(mut file: std::fs::File) -> Result<(), Status> {
                 let mut crc = [0; 4];
                 file.read_exact(&mut crc).map_err(|_| bad)?;
                 return if length == 0 && data && crc == [0xae, 0x42, 0x60, 0x82] {
-                    Ok(())
+                    Ok(false)
                 } else {
                     Err(bad)
                 };
@@ -102,7 +115,7 @@ pub(super) fn check(mut file: std::fs::File) -> Result<(), Status> {
                     if (ff && buffer[0] == 0xd9)
                         || buffer[..n].windows(2).any(|p| p == [0xff, 0xd9])
                     {
-                        return Ok(());
+                        return Ok(false);
                     }
                     ff = buffer[n - 1] == 0xff;
                 }
@@ -110,7 +123,7 @@ pub(super) fn check(mut file: std::fs::File) -> Result<(), Status> {
         }
         return Err(bad);
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -130,4 +143,20 @@ fn rejects_partial_payloads_with_readable_headers() {
         assert!(accepts(bytes));
         assert!(!accepts(&bytes[..bytes.len() - 1]));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_movies_require_decode_for_binary_trailers_but_reject_truncated_boxes() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let inspect = |bytes: &[u8]| {
+        std::fs::write(file.path(), bytes).unwrap();
+        check(file.reopen().unwrap())
+    };
+    let movie = b"\0\0\0\x08wide\0\0\0\x0cmdatdata\0\0\0\x0cmoovdata";
+    let tail = b"\xff\xff\xff\xff\0\0\x1a\xe0";
+    assert_eq!(inspect(movie), Ok(false));
+    assert_eq!(inspect(&[&movie[..], tail].concat()), Ok(true));
+    assert!(inspect(&[&movie[..20], tail].concat()).is_err());
+    assert!(inspect(&[&movie[..], b"\0\0\0\x20mdatshort"].concat()).is_err());
 }

@@ -35,6 +35,7 @@ test("album membership is path-based, favorites and tag search combine with date
   );
   assert.equal(dayGroups(photos, undefined, true, "01-01").size, 0);
   assert.equal(movie("IMG.MOV"), true);
+  assert.equal(movie("IMG.M4V"), true);
   assert.equal(movie("IMG.mp4.jpg"), false);
 });
 

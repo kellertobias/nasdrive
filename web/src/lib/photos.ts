@@ -65,7 +65,7 @@ export interface Library {
   faceDetection: boolean;
   albums: Album[];
 }
-export const movie = (path: string) => /\.(mov|mp4)$/i.test(path);
+export const movie = (path: string) => /\.(mov|mp4|m4v)$/i.test(path);
 export const title = (p: Photo) => p.name || p.path.split("/").pop() || p.path;
 export function dayGroups(
   photos: Photo[],

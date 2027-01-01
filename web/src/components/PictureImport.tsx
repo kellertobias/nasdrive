@@ -113,7 +113,7 @@ export function PictureImport({
           type="file"
           hidden
           multiple
-          accept="image/*,video/mp4,video/quicktime,.arw,.dng,.cr2,.cr3,.nef,.nrw,.raf,.rw2,.orf,.pef,.srw"
+          accept="image/*,video/mp4,video/quicktime,video/x-m4v,.m4v,.arw,.dng,.cr2,.cr3,.nef,.nrw,.raf,.rw2,.orf,.pef,.srw"
           onChange={(event) => {
             importFiles(Array.from(event.target.files || []));
             event.target.value = "";

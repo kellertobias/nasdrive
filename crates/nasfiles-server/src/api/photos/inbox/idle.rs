@@ -40,7 +40,10 @@ pub(super) async fn run(state: AppState) {
             match next(&state, id, root).await {
                 Ok(false) => continue,
                 Ok(true) => pause = 2,
-                Err(status) => tracing::debug!(%status,"Deferred Pictures analysis"),
+                Err(status) => {
+                    pause = 3;
+                    tracing::debug!(%status,"Deferred Pictures analysis");
+                }
             }
             cursor = index + 1;
             break;

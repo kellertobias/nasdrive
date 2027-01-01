@@ -125,7 +125,9 @@ fn media(
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    let ext = if header.get(4..8) == Some(b"ftyp") {
+    let ext = if hint == "mov" && header.starts_with(b"\0\0\0\x08wide") {
+        "mov"
+    } else if header.get(4..8) == Some(b"ftyp") {
         let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
         if size < 16 || size + 8 > header.len() {
             return Err(Status::UNPROCESSABLE_ENTITY);
@@ -134,7 +136,10 @@ fn media(
             Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"heis") => "heic",
             Some(b"avif" | b"avis") => "avif",
             Some(b"qt  ") => "mov",
-            Some(b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V ") => "mp4",
+            Some(
+                b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V " | b"mp4v" | b"FACE"
+                | b"XAVC",
+            ) => "mp4",
             _ => return Err(Status::UNSUPPORTED_MEDIA_TYPE),
         }
     } else {
@@ -156,10 +161,23 @@ fn media(
         let (w, h) = reader
             .into_dimensions()
             .map_err(|_| Status::UNPROCESSABLE_ENTITY)?;
+        let (max_w, max_h) = if format == Jpeg && !config.no_server_side_execution {
+            use crate::thumb::image::panorama_limit;
+            (
+                panorama_limit(config.thumbnail_max_image_width),
+                panorama_limit(config.thumbnail_max_image_height),
+            )
+        } else {
+            (
+                config.thumbnail_max_image_width,
+                config.thumbnail_max_image_height,
+            )
+        };
         if w == 0
             || h == 0
-            || w > config.thumbnail_max_image_width
-            || h > config.thumbnail_max_image_height
+            || w > max_w
+            || h > max_h
+            || (format == Jpeg && u64::from(w) * u64::from(h) > 180_000_000)
         {
             return Err(Status::PAYLOAD_TOO_LARGE);
         }
@@ -236,7 +254,7 @@ pub(super) async fn from_inbox(
     root: &str,
     pending: &inbox::Pending,
 ) -> Result<(), Status> {
-    let (file, modified, lease) = pending.ready().await?;
+    let (file, modified, lease, verify_movie) = pending.ready().await?;
     pending.verify(state, user, root).await?;
     lease.check()?;
     let options = Options {
@@ -253,7 +271,7 @@ pub(super) async fn from_inbox(
         root.to_owned(),
         options,
         body,
-        Some((pending, &lease)),
+        Some((pending, &lease, verify_movie)),
     )
     .await?;
     Ok(())
@@ -265,7 +283,7 @@ async fn process(
     root: String,
     options: Options,
     body: Body,
-    pending: Option<(&inbox::Pending, &inbox::lease::Lease)>,
+    pending: Option<(&inbox::Pending, &inbox::lease::Lease, bool)>,
 ) -> Result<Json<Value>, Status> {
     let scope = policy::catalogue(&state.pool, &user.user_id, &root).await?;
     if let Some(expected) = &options.backup_mode {
@@ -375,6 +393,35 @@ async fn process(
             .await
             .map_err(internal)??
     };
+    if matches!(pending, Some((_, _, true))) {
+        if state.config.no_server_side_execution || !matches!(ext, "mov" | "mp4") {
+            return Err(Status::UNPROCESSABLE_ENTITY);
+        }
+        let mut decoder = tokio::process::Command::new("ffmpeg");
+        decoder
+            .kill_on_drop(true)
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-protocol_whitelist",
+                "file",
+                "-threads",
+                "2",
+                "-f",
+                "mov",
+                "-i",
+            ])
+            .arg(temp.as_os_str())
+            .args(["-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(300),decoder.status()).await,Ok(Ok(status)) if status.success())
+        {
+            return Err(Status::UNPROCESSABLE_ENTITY);
+        }
+    }
     let date = capture
         .map(|dt| dt.date())
         .or(fallback)
@@ -384,7 +431,7 @@ async fn process(
         return Err(Status::CONFLICT);
     }
     let lock = guard(&scope, &root).await;
-    if let Some((drop, lease)) = pending {
+    if let Some((drop, lease, _)) = pending {
         lease.check()?;
         drop.verify(&state, &user, &root).await?;
     }
@@ -439,7 +486,7 @@ async fn process(
         directory(&folder, true).await?;
     }
     let dest = base.join(&path);
-    if let Some((_, lease)) = pending {
+    if let Some((_, lease, _)) = pending {
         lease.check()?;
     }
     let duplicate = match fs::hard_link(&temp, &dest).await {
@@ -475,7 +522,7 @@ async fn process(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
-    if let Some((drop, lease)) = pending {
+    if let Some((drop, lease, _)) = pending {
         lease.check()?;
         drop.record(&mut tx, user, &root, Some(&path)).await?;
     }

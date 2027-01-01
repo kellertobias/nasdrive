@@ -430,14 +430,22 @@ def smoke(directory):
             assert (inbox / "nested" / "inside").is_dir()
             assert (photos / "arrival.png").read_bytes() == data
             if os.environ.get("DRIVE_MEDIA_TEST"):
-                movie = inbox / "inbox.mp4"
-                movie.write_bytes(video.read_bytes())
+                clip = video.read_bytes()
+                assert clip[4:8] == b"ftyp"
+                movies = {
+                    "inbox.mp4": clip,
+                    "camera.M4V": clip[:8] + b"M4V " + clip[12:],
+                    "trailer.mp4": clip[:8] + b"mp4v" + clip[12:] + b"\xff\xff\xff\xff\x00\x00\x1a\xe0",
+                }
+                for name, payload in movies.items():
+                    (inbox / name).write_bytes(payload)
                 finished = scan_inbox(route)
-                assert not movie.exists(), finished
-                key = hashlib.sha256(video.read_bytes()).hexdigest()
-                entry = next(p for p in catalogue()["photos"] if p["checksum"] == key)
-                assert (photos / entry["path"]).read_bytes() == video.read_bytes()
-                print("Verified video cleanup passed")
+                for name, payload in movies.items():
+                    assert not (inbox / name).exists(), finished
+                    key = hashlib.sha256(payload).hexdigest()
+                    entry = next(p for p in catalogue()["photos"] if p["checksum"] == key)
+                    assert (photos / entry["path"]).read_bytes() == payload
+                print("Verified MP4, M4V and video trailer cleanup passed")
             print("Shared inbox cleanup, invalid files, repairs, links and manual sources passed")
         policy("personal","~")
         personal_inbox = directory / "homes" / "testuser" / "Pictures" / "_import"

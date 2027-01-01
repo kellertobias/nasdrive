@@ -1290,7 +1290,7 @@ private struct ShareSource: View {
             !$0.folder
                 && [
                     "jpg", "jpeg", "png", "heic", "heif", "avif", "gif", "bmp", "webp", "tif", "tiff", "dng",
-                    "arw", "cr2", "cr3", "nef", "nrw", "raf", "rw2", "orf", "pef", "srw", "mov", "mp4",
+                    "arw", "cr2", "cr3", "nef", "nrw", "raf", "rw2", "orf", "pef", "srw", "mov", "mp4", "m4v",
                 ].contains(($0.name as NSString).pathExtension.lowercased())
         }
         return List {

@@ -4,6 +4,57 @@ use std::path::Path;
 use super::cache::ThumbError;
 use super::cache::ThumbFormat;
 
+pub fn panorama_limit(limit: u32) -> u32 {
+    // Honour smaller administrator limits. Only the reduced JPEG decoder
+    // accepts wide panoramas beyond the usual 20k default.
+    if limit == 20_000 { 32_768 } else { limit }
+}
+
+pub async fn reduced(
+    path: &Path,
+    heif: bool,
+    width: u32,
+    format: ThumbFormat,
+    max_width: u32,
+    max_height: u32,
+    budget: u64,
+) -> Result<Option<Vec<u8>>, ThumbError> {
+    let mut cmd = tokio::process::Command::new("python3");
+    cmd.env("PYTHONPATH", "/opt/nasdrive/python")
+        .args(["-s", "-c", include_str!("preview.py")])
+        .arg(path)
+        .arg(if heif { "HEIF" } else { "JPEG" })
+        .arg(format.as_key().to_ascii_uppercase())
+        .arg(width.to_string())
+        .arg(
+            if heif {
+                max_width
+            } else {
+                panorama_limit(max_width)
+            }
+            .to_string(),
+        )
+        .arg(
+            if heif {
+                max_height
+            } else {
+                panorama_limit(max_height)
+            }
+            .to_string(),
+        )
+        .arg(budget.to_string());
+    let result = super::process::output_with_timeout(
+        cmd,
+        std::time::Duration::from_secs(22),
+        "reduced image decoder",
+        path,
+    )
+    .await?;
+    Ok(result
+        .filter(|out| out.status.success() && !out.stdout.is_empty())
+        .map(|out| out.stdout))
+}
+
 /// Generate a JPEG thumbnail from an image file.
 ///
 /// Decodes the image, resizes to `width` px (preserving aspect ratio),
@@ -104,6 +155,19 @@ pub async fn heif(
     width: u32,
     config: &crate::config::AppConfig,
 ) -> Result<Option<Vec<u8>>, ThumbError> {
+    if let Some(bytes) = reduced(
+        path,
+        true,
+        width,
+        ThumbFormat::Jpeg,
+        config.thumbnail_max_image_width,
+        config.thumbnail_max_image_height,
+        config.thumbnail_max_image_alloc,
+    )
+    .await?
+    {
+        return Ok(Some(bytes));
+    }
     let dir = tempfile::tempdir().map_err(|e| ThumbError::Io(e.to_string()))?;
     let out = dir.path().join("frame.jpg");
     // Current FFmpeg handles HEIF grids. Older runtimes use libheif below.

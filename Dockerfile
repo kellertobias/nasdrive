@@ -55,7 +55,7 @@ FROM python:3.11-slim-bookworm AS vision
 RUN apt-get update && apt-get install -y --no-install-recommends curl
 COPY scripts/picture-models.sh /tmp/
 RUN sh /tmp/picture-models.sh /opt/nasdrive/models && \
-    pip install --no-cache-dir --target=/opt/nasdrive/python numpy==2.2.6 opencv-python-headless==4.12.0.88
+    pip install --no-cache-dir --target=/opt/nasdrive/python pillow==13.0.0 pillow-heif==1.9.0 numpy==2.2.6 opencv-python-headless==4.12.0.88
 
 FROM debian:bookworm-slim
 
