@@ -1,5 +1,4 @@
-//! Non-destructive intake for the selected picture library. Only the reserved
-//! directory is scanned. Arbitrary saved source folders remain opt-in imports.
+//! Only the reserved inbox is consumed. Explicit share imports remain copies.
 use super::*;
 use crate::{
     api::s3::auth::load_user,
@@ -159,11 +158,105 @@ impl Pending {
         tx: &mut sqlx::Transaction<'_, sqlx::Any>,
         owner: &str,
         root: &str,
+        imported_path: Option<&str>,
     ) -> Result<(), Status> {
-        sqlx::query("INSERT INTO picture_inbox (owner_id,root_key,source_name,file_stamp) VALUES ($1,$2,$3,$4)
-            ON CONFLICT(owner_id,root_key,source_name) DO UPDATE SET file_stamp=excluded.file_stamp")
+        sqlx::query(
+            "INSERT INTO picture_inbox (owner_id,root_key,source_name,file_stamp,imported_path)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT(owner_id,root_key,source_name) DO UPDATE SET
+            file_stamp=excluded.file_stamp, imported_path=excluded.imported_path",
+        )
+        .bind(owner)
+        .bind(root)
+        .bind(&self.name)
+        .bind(&self.stamp)
+        .bind(imported_path)
+        .execute(&mut **tx)
+        .await
+        .map_err(internal)?;
+        Ok(())
+    }
+
+    async fn committed_copy(
+        &self,
+        state: &AppState,
+        owner: &str,
+        root: &str,
+    ) -> Result<Option<(String, String)>, Status> {
+        sqlx::query_as(
+            "SELECT p.path,p.checksum FROM picture_inbox i JOIN photo_library p
+             ON p.owner_id=i.owner_id AND p.root_key=i.root_key AND p.path=i.imported_path
+             WHERE i.owner_id=$1 AND i.root_key=$2 AND i.source_name=$3 AND i.file_stamp=$4
+             AND p.deleted_at=0",
+        )
+        .bind(owner)
+        .bind(root)
+        .bind(&self.name)
+        .bind(&self.stamp)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(internal)
+    }
+
+    // A restart or a failed unlink can leave both copies. Only retire the
+    // exact source whose successful receipt committed with this active entry.
+    async fn cleanup(&self, state: &AppState, user: &AuthUser, root: &str) -> Result<(), Status> {
+        self.verify(state, user, root).await?;
+        let owner = policy::catalogue(&state.pool, &user.user_id, root).await?;
+        let Some((path, checksum)) = self.committed_copy(state, &owner, root).await? else {
+            // Never undo a deletion or consume a failed or legacy receipt.
+            return Ok(());
+        };
+        let base = fs::canonicalize(writable(state, user, root)?)
+            .await
+            .map_err(internal)?;
+        let dest = original(&base, &path).await?;
+        let (source, _) = self.open().await?;
+        let limit = source.metadata().await.map_err(internal)?.len();
+        let copy = fs::File::open(&dest).await.map_err(internal)?;
+        let identity = stamp(&copy.metadata().await.map_err(internal)?).ok_or(Status::CONFLICT)?;
+        if ingest::hash_open(source, limit).await? != checksum
+            || ingest::hash_open(copy.try_clone().await.map_err(internal)?, limit).await?
+                != checksum
+        {
+            return Err(Status::CONFLICT);
+        }
+        copy.sync_all().await.map_err(internal)?;
+        #[cfg(unix)]
+        fs::File::open(dest.parent().ok_or(Status::CONFLICT)?)
+            .await
+            .map_err(internal)?
+            .sync_all()
+            .await
+            .map_err(internal)?;
+
+        // Keep the catalogue responsive while hashing large videos. Recheck
+        // the transaction and permissions under the lock before unlinking.
+        let _lock = guard(&owner, root).await;
+        if self.committed_copy(state, &owner, root).await? != Some((path, checksum)) {
+            return Err(Status::CONFLICT);
+        }
+        self.verify(state, user, root).await?;
+        let source = self.path.clone();
+        let expected = self.stamp.clone();
+        tokio::task::spawn_blocking(move || {
+            for (file, id) in [(&dest, identity), (&source, expected)] {
+                if std::fs::canonicalize(file).ok().as_ref() != Some(file)
+                    || std::fs::symlink_metadata(file)
+                        .ok()
+                        .as_ref()
+                        .and_then(stamp)
+                        != Some(id)
+                {
+                    return Err(Status::CONFLICT);
+                }
+            }
+            std::fs::remove_file(source).map_err(internal)
+        })
+        .await
+        .map_err(internal)??;
+        sqlx::query("DELETE FROM picture_inbox WHERE owner_id=$1 AND root_key=$2 AND source_name=$3 AND file_stamp=$4")
             .bind(owner).bind(root).bind(&self.name).bind(&self.stamp)
-            .execute(&mut **tx).await.map_err(internal)?;
+            .execute(&state.pool).await.map_err(internal)?;
         Ok(())
     }
 }
@@ -246,25 +339,39 @@ async fn scan(state: &AppState, id: &str, root: &str, mode: &'static str) -> Res
         };
         let Some(stamp) = stamp(&meta) else { continue };
         if known.is_none() {
-            let receipts = sqlx::query_as::<_, (String, String)>(
-                "SELECT source_name,file_stamp FROM picture_inbox WHERE owner_id=$1 AND root_key=$2",
+            let receipts = sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT source_name,file_stamp,imported_path FROM picture_inbox WHERE owner_id=$1 AND root_key=$2",
             )
             .bind(&owner)
             .bind(root)
             .fetch_all(&state.pool)
             .await
             .map_err(internal)?;
-            known = Some(receipts.into_iter().collect::<HashMap<_, _>>());
+            known = Some(
+                receipts
+                    .into_iter()
+                    .map(|(name, stamp, path)| (name, (stamp, path)))
+                    .collect::<HashMap<_, _>>(),
+            );
         }
-        if known.as_ref().and_then(|k| k.get(&name)) == Some(&stamp) {
-            continue;
-        }
-        pending.push(Pending {
-            name,
-            path: entry.path(),
-            stamp,
-            mode,
-        });
+        let cleanup_only = match known.as_ref().and_then(|k| k.get(&name)) {
+            Some((prior, path)) if prior == &stamp => {
+                if path.is_none() {
+                    continue;
+                }
+                true
+            }
+            _ => false,
+        };
+        pending.push((
+            Pending {
+                name,
+                path: entry.path(),
+                stamp,
+                mode,
+            },
+            cleanup_only,
+        ));
     }
     if pending.is_empty() {
         return Ok(());
@@ -272,7 +379,7 @@ async fn scan(state: &AppState, id: &str, root: &str, mode: &'static str) -> Res
     // All candidates share one quiet period. Ingest streams one file at a time
     // and checks this identity again both before reading and before publishing.
     sleep(Duration::from_secs(4)).await;
-    for drop in pending {
+    for (drop, cleanup_only) in pending {
         if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool))
             || policy::configured(&state.pool)
                 .await?
@@ -281,17 +388,24 @@ async fn scan(state: &AppState, id: &str, root: &str, mode: &'static str) -> Res
         {
             break;
         }
-        match ingest::from_inbox(state, &user, root, &drop).await {
-            Ok(()) => tracing::info!("Imported media from Pictures _import"),
-            Err(Status::CONFLICT) => continue,
-            Err(status) if status.is_client_error() && status != Status::FORBIDDEN => {
-                // Leave rejected files in place. Retry on replacement or modification.
-                let mut tx = state.pool.begin().await.map_err(internal)?;
-                drop.record(&mut tx, &owner, root).await?;
-                tx.commit().await.map_err(internal)?;
-                tracing::warn!(%status, "Skipped unsupported or invalid Pictures _import item");
+        if !cleanup_only {
+            match ingest::from_inbox(state, &user, root, &drop).await {
+                Ok(()) => tracing::info!("Imported media from Pictures _import"),
+                Err(Status::CONFLICT) => continue,
+                Err(status) if status.is_client_error() && status != Status::FORBIDDEN => {
+                    // Leave rejected files in place. Retry on replacement or modification.
+                    let mut tx = state.pool.begin().await.map_err(internal)?;
+                    drop.record(&mut tx, &owner, root, None).await?;
+                    tx.commit().await.map_err(internal)?;
+                    tracing::warn!(%status, "Skipped unsupported or invalid Pictures _import item");
+                    continue;
+                }
+                Err(status) => return Err(status),
             }
-            Err(status) => return Err(status),
+        }
+        // Never classify cleanup failures as import failures or re-ingest.
+        if let Err(status) = drop.cleanup(state, &user, root).await {
+            tracing::warn!(%status, "Kept Pictures _import source after cleanup check");
         }
     }
     Ok(())
@@ -397,16 +511,38 @@ mod tests {
         sweep(&state, &mut previous).await.unwrap();
         let drop = base.join(FOLDER).join("photo.png");
         image::RgbImage::new(8, 8).save(&drop)?;
+        let bytes = fs::read(&drop).await?;
+        let invalid = base.join(FOLDER).join("bad.jpg");
+        fs::write(&invalid, b"not an image").await?;
         fs::copy(&drop, base.join(FOLDER).join("copy.png")).await?;
         sweep(&state, &mut previous).await.unwrap();
         let files = sqlx::query_scalar::<_, String>("SELECT path FROM photo_library")
             .fetch_all(&state.pool)
             .await?;
         assert_eq!(files.len(), 1);
-        assert_eq!(
-            fs::read(base.join(&files[0])).await?,
-            fs::read(&drop).await?
-        );
+        let dest = base.join(&files[0]);
+        assert_eq!(fs::read(&dest).await?, bytes);
+        assert!(!drop.exists() && !base.join(FOLDER).join("copy.png").exists());
+        assert_eq!(fs::read(&invalid).await?, b"not an image");
+
+        // Simulate interruption after committing a successful duplicate.
+        fs::write(&drop, &bytes).await?;
+        let user = load_user(&state.pool, &state.config, "owner")
+            .await
+            .unwrap();
+        let pending = Pending {
+            name: "photo.png".into(),
+            mode: "shared",
+            path: drop.canonicalize()?,
+            stamp: stamp(&fs::metadata(&drop).await?).unwrap(),
+        };
+        ingest::from_inbox(&state, &user, "media", &pending)
+            .await
+            .unwrap();
+        fs::write(&dest, b"corrupt").await?;
+        assert!(pending.cleanup(&state, &user, "media").await.is_err());
+        assert_eq!(fs::read(&drop).await?, bytes);
+        fs::write(&dest, &bytes).await?;
         sqlx::query("UPDATE photo_library SET deleted_at=123")
             .execute(&state.pool)
             .await?;
@@ -417,6 +553,17 @@ mod tests {
                 .await?,
             123
         );
+        assert_eq!(fs::read(&drop).await?, bytes);
+        sqlx::query("UPDATE photo_library SET deleted_at=0")
+            .execute(&state.pool)
+            .await?;
+        sweep(&state, &mut previous).await.unwrap();
+        assert!(!drop.exists());
+        assert_eq!(fs::read(&dest).await?, bytes);
+        assert_eq!(fs::read(&invalid).await?, b"not an image");
+        fs::write(&drop, b"replacement").await?;
+        assert!(pending.cleanup(&state, &user, "media").await.is_err());
+        assert_eq!(fs::read(&drop).await?, b"replacement");
         sqlx::query("UPDATE picture_policy SET root_key=''")
             .execute(&state.pool)
             .await?;

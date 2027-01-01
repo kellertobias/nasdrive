@@ -152,8 +152,8 @@ function Options({
                 ? "Personal/Pictures/_import"
                 : (s.root === "~" ? "Personal" : s.root) + "/_import"}
             </strong>
-            . The server copies them into your library and leaves the source
-            files in place.
+            . After verifying the library copy, the server removes the file
+            from this folder. Failed imports stay here.
           </p>
           <h3>Source folders</h3>
           <p>

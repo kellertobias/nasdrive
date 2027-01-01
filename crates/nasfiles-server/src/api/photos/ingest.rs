@@ -1,5 +1,5 @@
-//! Import bytes or an explicitly selected file already in a share. Never move
-//! a user's source, and never replace an existing original during publication.
+//! Publish without replacing existing originals. Only the automatic inbox
+//! worker may clean up a source after its library entry has committed.
 use super::*;
 use crate::fs::image_info;
 use axum::{body::Body, extract::Query};
@@ -20,7 +20,11 @@ pub struct Options {
 }
 
 pub(super) async fn hash_file(path: &FsPath, limit: u64) -> Result<String, Status> {
-    let mut file = fs::File::open(path).await.map_err(internal)?;
+    let file = fs::File::open(path).await.map_err(internal)?;
+    hash_open(file, limit).await
+}
+
+pub(super) async fn hash_open(mut file: fs::File, limit: u64) -> Result<String, Status> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     let mut total = 0;
@@ -466,7 +470,7 @@ async fn process(
     .await
     .map_err(internal)?;
     if let Some(drop) = pending {
-        drop.record(&mut tx, user, &root).await?;
+        drop.record(&mut tx, user, &root, Some(&path)).await?;
     }
     tx.commit().await.map_err(internal)?;
     if let Some(dir) = target {

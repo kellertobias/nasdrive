@@ -322,32 +322,44 @@ def smoke(directory):
             before_drop = {p["path"] for p in catalogue()["photos"]}
             drop = inbox / "Screenshot 2025-01-03.png"
             # PNG decoders ignore bytes following IEND. Keep distinct hashes.
-            drop.write_bytes(data + b"first drop")
+            source_bytes = data + b"first drop"
+            drop.write_bytes(source_bytes)
             (inbox / "alias.png").symlink_to(file)
             (inbox / "broken.jpg").write_bytes(b"not an image")
             (inbox / ".temp.png").write_bytes(data + b"hidden")
             (inbox / "nested").mkdir()
             (inbox / "nested"/"skip.png").write_bytes(data + b"nested")
             os.utime(drop, (1735905600,1735905600))
-            eventually(lambda: any(p["name"] == drop.name for p in catalogue()["photos"]))
+            eventually(lambda: not drop.exists())
             result = next(p for p in catalogue()["photos"] if p["name"] == drop.name)
             assert {p["path"] for p in catalogue()["photos"]} == before_drop | {result["path"]}
             assert result["path"].startswith("2025/01/03/") and result["kind"]=="screenshot"
             assert result["device"]=="NAS · _import"
-            assert (photos/result["path"]).read_bytes()==drop.read_bytes()
+            assert (photos/result["path"]).read_bytes() == source_bytes
             assert (inbox/"broken.jpg").read_bytes()==b"not an image"
             change("trash",path=result["path"])
-            # An unchanged source must not undo the deletion on restart.
+            # A repaired file must be imported and cleaned up after a restart.
             server.terminate()
             server.wait()
             (inbox / "broken.jpg").write_bytes(data + b"second drop")
             server = start()
-            eventually(lambda: any(p["name"]=="broken.jpg" for p in catalogue()["photos"]))
+            eventually(lambda: not (inbox / "broken.jpg").exists())
             after = catalogue()
             assert [p["name"] for p in after["photos"] if p["path"] not in before_drop] == ["broken.jpg"]
             assert any(p["path"] == result["path"] for p in after["deleted"])
-            assert drop.exists() and (inbox/"alias.png").is_symlink()
-            print("Shared inbox, startup provisioning, invalid files, links and restart receipts passed")
+            assert not drop.exists() and (inbox/"alias.png").is_symlink()
+            assert (inbox / ".temp.png").read_bytes() == data + b"hidden"
+            assert (inbox / "nested" / "skip.png").read_bytes() == data + b"nested"
+            assert (photos / "arrival.png").read_bytes() == data
+            if os.environ.get("DRIVE_MEDIA_TEST"):
+                movie = inbox / "inbox.mp4"
+                movie.write_bytes(video.read_bytes())
+                eventually(lambda: not movie.exists())
+                key = hashlib.sha256(video.read_bytes()).hexdigest()
+                entry = next(p for p in catalogue()["photos"] if p["checksum"] == key)
+                assert (photos / entry["path"]).read_bytes() == video.read_bytes()
+                print("Verified video cleanup passed")
+            print("Shared inbox cleanup, invalid files, repairs, links and manual sources passed")
         policy("personal","~")
         personal_inbox = directory / "homes" / "testuser" / "Pictures" / "_import"
         assert personal_inbox.is_dir() and not personal_inbox.is_symlink()
@@ -372,7 +384,8 @@ def smoke(directory):
             (personal_inbox / "private.png").write_bytes(data + b"personal drop")
             def personal_photos():
                 return json.loads(request("GET", "/api/photos/~", cookie=device)[0])["photos"]
-            eventually(lambda: any(p["name"] == "private.png" for p in personal_photos()))
+            eventually(lambda: not (personal_inbox / "private.png").exists())
+            assert any(p["name"] == "private.png" for p in personal_photos())
             assert len(personal_photos()) == 2
             assert json.loads(request("GET","/api/photos/~",cookie=outside)[0])["photos"]==[]
             eventually((directory / "homes" / "outsider" / "Pictures" / "_import").is_dir)

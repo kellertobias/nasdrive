@@ -4,7 +4,7 @@
 
 1. Open **Settings → Pictures** to set the upload device name. Administrators can select a server-wide mode here.
 2. Choose a shared library, personal libraries or off. Upgraded installations keep previous per-account choices until an administrator selects a mode. Open **Pictures** below **Personal** on the web or in the app.
-3. Create an album with **+** and open it. Drop photos or videos anywhere in the main gallery to start importing immediately, or choose **Import**. The gallery shows progress and a **Stop** button. Importing while an album is open adds the pictures to that album. In the web **Import** dialog, drop files or click to choose them. Use **Import from share** there or in the iOS import menu to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. For automatic imports, use the **_import** folder described below.
+3. Create an album with **+** and open it. Drop photos or videos anywhere in the main gallery to start importing immediately, or choose **Import**. The gallery shows progress and a **Stop** button. Importing while an album is open adds the pictures to that album. In the web **Import** dialog, drop files or click to choose them. Use **Import from share** there or in the iOS import menu to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Manual share imports leave source files in place. For automatic imports, use the **_import** folder described below.
 4. Select pictures to add them to another album, set favorites or edit comma-separated tags. Select a single member to set an album cover. Search by date, original filename or tag. Removing a member or deleting an album preserves originals and other albums.
 5. On each Apple device, optionally enable **Back up photos** in Settings. Choose whether to include videos and Live Photo motion. Allow access only to items you want to upload. Existing accessible items are included. Reopen the app to resume a large backup if iOS limits background time.
 
@@ -46,7 +46,7 @@ For a native server build, put ExifTool and Python 3.11+ on the service PATH. In
 
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 through 019. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 020. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.
@@ -60,7 +60,9 @@ The server creates `_import` in the root of the Pictures share during setup. In 
 
 Place supported photos, RAW files or videos directly inside the folder. The server checks for changes every 10 seconds between batches. Files must stay unchanged for at least four seconds. For long transfers, copy to a temporary filename and rename it when complete. The importer skips hidden files, nested directories, links and unsupported formats. Configured HDD pools are checked once per observed spin period when fresh telemetry confirms they are awake.
 
-Pictures uses the usual capture dates, thumbnails and duplicate detection. The upload device reads **NAS · _import**. The server leaves source files in place, so allow space for the library copy. You can remove the source after verifying the picture in your library. The server remembers processed files across restarts, including when you delete a picture from the library. Replace or modify an invalid file to retry it. Turning Pictures off stops automatic imports.
+Pictures uses the usual capture dates, thumbnails and duplicate detection. The upload device reads **NAS · _import**. After committing the library entry and verifying the saved bytes, the server removes the file from `_import`. This includes exact duplicates with a verified library copy. Allow enough space for both copies while the import runs.
+
+Failed imports stay in `_import`. Replace or modify an invalid file to retry it. If cleanup is interrupted, the server checks the saved copy again before retrying removal. Older versions recorded successes and failures together, so unchanged files processed before the upgrade stay in place. Turning Pictures off stops automatic imports.
 
 ## Folders and sharing
 

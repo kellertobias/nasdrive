@@ -1042,7 +1042,7 @@ private struct ShareSource: View {
                 }.disabled(items.isEmpty)
             } footer: {
                 Text(
-                    "Copies media into the selected library. Everyone with library access can see the copies. Source files stay in place. Subfolders are excluded."
+                    "Copies media into the selected library. Everyone with library access can see the copies. Only the automatic _import folder removes files after import. Subfolders are excluded."
                 )
             }
             ForEach(files.filter(\.folder)) { folder in

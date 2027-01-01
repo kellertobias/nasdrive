@@ -1471,8 +1471,8 @@ function Gallery({
             <p>
               Copy {single ? "this item" : "photos and videos"} to{" "}
               {root === "~" ? "Personal/Pictures" : root}
-              {active ? " and add to " + active.name : ""}. Originals stay in
-              place.{" "}
+              {active ? " and add to " + active.name : ""}. Only the automatic
+              _import folder removes files after import.{" "}
               {root !== "~" &&
                 "Everyone with access to the destination can see the copies and their metadata."}
             </p>
