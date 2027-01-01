@@ -423,6 +423,23 @@ private struct FileOperations: Decodable {
     let picture_scan: InboxScan?
 }
 
+private struct ExifSelection {
+    let key: String
+    let value: String
+    let make: String?
+
+    func matches(_ item: Picture) -> Bool {
+        func equal(_ field: String, _ expected: String) -> Bool {
+            guard let actual = item.exif?[field]?.text else { return false }
+            return actual.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(expected.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+        }
+        guard equal(key, value) else { return false }
+        if let make, !make.isEmpty { return equal("Make", make) }
+        return true
+    }
+}
+
 struct PhotosView: View {
     @EnvironmentObject var model: Library
     @State private var scanning = false
@@ -498,7 +515,8 @@ struct PhotosView: View {
         startAlbum = createAlbum
     }
     @State private var filterOverride: Set<PictureKind>?
-    private var hiddenKinds: Set<PictureKind> { filterOverride ?? model.defaultHiddenKinds }
+    @State private var matching: ExifSelection?
+    private var hiddenKinds: Set<PictureKind> { filterOverride ?? (matching == nil ? model.defaultHiddenKinds : []) }
     @State private var filter = ""
     @State private var focused = ""
     @State private var preview: URL?
@@ -536,6 +554,7 @@ struct PhotosView: View {
             ? Dictionary(grouping: source, by: { $0.visual ?? $0.checksum ?? $0.id }).mapValues { $0.count }
             : [:]
         return source.filter { pic in
+            if let matching, !matching.matches(pic) { return false }
             if hiddenKinds.contains(pic.pictureKind) { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
@@ -555,6 +574,7 @@ struct PhotosView: View {
         }
     }
     private func show(_ next: String = "", view: PictureSection = .pictures) {
+        matching = nil
         album = next
         section = next.isEmpty ? view : .albums
         person = ""
@@ -762,7 +782,13 @@ struct PhotosView: View {
         }.navigationTitle(photo.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Photos")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: items.map(\.id)) { _, ids in if !ids.contains(focused) { focused = ids.first ?? "" } }
-            .sheet(item: $information) { PictureInformation(picture: $0) }
+            .sheet(item: $information) { picture in
+                PictureInformation(picture: picture) { selection in
+                    show()
+                    filterOverride = nil
+                    matching = selection
+                }
+            }
             .sheet(item: $editing) { QuickEdit(picture: $0, album: album) }
             .quickLookPreview($preview)
             .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
@@ -995,10 +1021,19 @@ struct PhotosView: View {
                 let components = Calendar.current.dateComponents([.year, .month], from: date)
                 return String(format: "%04d/%02d", components.year ?? 0, components.month ?? 0)
             }
+            if !item.captured.isEmpty { return String(item.captured.prefix(7)).replacingOccurrences(of: "-", with: "/") }
             return String(item.path.pictureDate.prefix(7))
         }
         return ScrollView {
             albumStrip
+            if let selection = matching {
+                Button {
+                    matching = nil
+                    selected = []
+                } label: {
+                    Label("\(selection.key) · \(selection.value)", systemImage: "xmark.circle.fill")
+                }.buttonStyle(.bordered).padding(.horizontal)
+            }
             collections(items)
             if !scanMessage.isEmpty {
                 HStack {
@@ -1174,7 +1209,7 @@ struct PhotosView: View {
             filterOverride = nil
             show()
         }
-        .onChange(of: model.key) { _, _ in stopScanUpdates(); filterOverride = nil }
+        .onChange(of: model.key) { _, _ in stopScanUpdates(); matching = nil; filterOverride = nil }
         .onChange(of: hiddenKinds) { _, _ in
             selected = []
             focused = ""
@@ -1395,6 +1430,7 @@ private struct PersonPortrait: View {
 private struct PictureInformation: View {
     @EnvironmentObject var model: Library
     let picture: Picture
+    let matchExif: (ExifSelection) -> Void
     @Environment(\.dismiss) var dismiss
     var body: some View {
         NavigationStack {
@@ -1442,7 +1478,17 @@ private struct PictureInformation: View {
                 }
                 Section("EXIF") {
                     ForEach((picture.exif ?? [:]).keys.sorted(), id: \.self) { key in
-                        LabeledContent(key, value: picture.exif?[key]?.text ?? "")
+                        let value = picture.exif?[key]?.text ?? ""
+                        HStack {
+                            LabeledContent(key, value: value)
+                            Button {
+                                let make = key == "Model" ? picture.exif?["Make"]?.text : nil
+                                dismiss()
+                                matchExif(ExifSelection(key: key, value: value, make: make))
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                            }.buttonStyle(.borderless).accessibilityLabel("Show all images with \(key) \(value)")
+                        }
                     }
                 }
             }.navigationTitle("Information").navigationBarTitleDisplayMode(.inline).toolbar {

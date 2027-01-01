@@ -8,7 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import api from "../api/client";
-import { locationOf, mediaKinds, movie, title, type Face, type Photo } from "../lib/photos";
+import {
+  locationOf,
+  mediaKinds,
+  movie,
+  title,
+  type Face,
+  type Photo,
+} from "../lib/photos";
 import { Icon } from "./Icon";
 const PictureMap = lazy(() => import("./PictureMap"));
 
@@ -25,15 +32,28 @@ export function Portrait({
   const [aspect, setAspect] = useState(1);
   const [attempt, retry] = useState(0);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(()=>()=>clearTimeout(timer.current),[]);
-  const scale = Math.max(1,1/aspect,0.68 / Math.max(w * aspect, h,0.001));
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const scale = Math.max(1, 1 / aspect, 0.68 / Math.max(w * aspect, h, 0.001));
   return (
     <span className="portrait">
       <img
         loading="lazy"
         alt=""
-        src={api.thumbnailUrl(root, photo.path, 480, undefined, attempt, "jpeg")}
-        onError={()=>{if(attempt<4)timer.current=window.setTimeout(()=>retry(attempt+1),500*(attempt+1)+Math.random()*800);}}
+        src={api.thumbnailUrl(
+          root,
+          photo.path,
+          480,
+          undefined,
+          attempt,
+          "jpeg",
+        )}
+        onError={() => {
+          if (attempt < 4)
+            timer.current = window.setTimeout(
+              () => retry(attempt + 1),
+              500 * (attempt + 1) + Math.random() * 800,
+            );
+        }}
         onLoad={(e) =>
           setAspect(
             e.currentTarget.naturalWidth / e.currentTarget.naturalHeight,
@@ -42,8 +62,19 @@ export function Portrait({
         style={{
           width: 100 * scale * aspect + "%",
           height: 100 * scale + "%",
-          left: Math.min(0,Math.max(100 - scale * aspect * 100,50 - (x+w/2)*scale*aspect*100))+"%",
-          top: Math.min(0,Math.max(100 - scale * 100,50 - (y+h/2)*scale*100))+"%",
+          left:
+            Math.min(
+              0,
+              Math.max(
+                100 - scale * aspect * 100,
+                50 - (x + w / 2) * scale * aspect * 100,
+              ),
+            ) + "%",
+          top:
+            Math.min(
+              0,
+              Math.max(100 - scale * 100, 50 - (y + h / 2) * scale * 100),
+            ) + "%",
         }}
       />
     </span>
@@ -75,6 +106,7 @@ export function PictureViewer({
   next,
   like,
   faces,
+  matchExif,
   save,
   disabled,
   children,
@@ -86,6 +118,7 @@ export function PictureViewer({
   next: (n: number) => void;
   like?: () => void;
   faces: ReactNode;
+  matchExif: (key: string, label: string) => void;
   save?: (file: File) => Promise<void>;
   disabled: boolean;
   children: ReactNode;
@@ -386,7 +419,21 @@ export function PictureViewer({
               .map(([k, v]) => (
                 <div key={k}>
                   <dt>{labels[k] || k}</dt>
-                  <dd>{v}</dd>
+                  <dd>
+                    <span>{v}</span>
+                    <button
+                      className="exif-search"
+                      aria-label={`Show all images with ${labels[k] || k} ${v}`}
+                      title={
+                        k === "Model"
+                          ? "Show all images taken with this camera model"
+                          : "Show all images with this value"
+                      }
+                      onClick={() => matchExif(k, labels[k] || k)}
+                    >
+                      <Icon name="search" size={15} />
+                    </button>
+                  </dd>
                 </div>
               ))}
           </dl>

@@ -162,3 +162,14 @@ test("the shipped web and iOS city list distinguishes Darmstadt from Frankfurt",
     ["Darmstadt",["centre","east","south"]],["Frankfurt",["frankfurt","airport"]]
   ]);
 });
+
+import { exifMatch, matchesExif } from "../src/lib/photos.ts";
+test("EXIF match uses exact values and camera make with model", () => {
+  const source = {exif:{Make:"Alpha",Model:"X1",ISO:200}};
+  const camera = exifMatch(source,"Model");
+  assert.equal(matchesExif({exif:{Make:" alpha ",Model:"X1"}},camera),true);
+  assert.equal(matchesExif({exif:{Make:"Beta",Model:"X1"}},camera),false);
+  assert.equal(matchesExif({exif:{Make:"Alpha",Model:"X10"}},camera),false);
+  assert.equal(matchesExif({exif:{ISO:"200"}},exifMatch(source,"ISO")),true);
+  assert.equal(matchesExif({exif:{}},exifMatch(source,"ISO")),false);
+});

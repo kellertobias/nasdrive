@@ -496,6 +496,14 @@ async function run() {
         await page.screenshot({
           path: process.env.DRIVE_SCREENSHOT + ".face.png",
         });
+      await button("Show all images with Model Example 42").click();
+      await button("Clear EXIF filter").waitFor();
+      assert.equal(await tile.count(),1);
+      await button("Open faces.jpg").waitFor();
+      await button("Clear EXIF filter").click();
+      await button("Open faces.jpg").dblclick();
+      await page.waitForFunction(()=>document.querySelector(".picture-canvas img")?.naturalWidth>0);
+      console.log("Matching camera EXIF and clearing filter passed");
       await button("Rotate").click();
       await button("Crop").click();
       const bounds = await page.locator(".picture-canvas img").boundingBox();

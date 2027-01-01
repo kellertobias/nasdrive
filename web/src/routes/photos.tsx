@@ -41,6 +41,9 @@ import { Icon } from "../components/Icon";
 import { TopBar } from "../components/TopBar";
 import {
   dayGroups,
+  exifMatch,
+  matchesExif,
+  type ExifMatch,
   pictureUrl,
   type MediaKind,
   sections,
@@ -234,6 +237,7 @@ function Gallery({
     document.getElementById("picture-types")?.hidePopover?.();
     document.getElementById("picture-options")?.hidePopover?.();
   }
+  const [matching, setMatching] = useState<ExifMatch & { label: string }>();
   const [override, setOverride] = useState<MediaKind[]>();
   function changeFilter(hidden?: MediaKind[]) {
     setOverride(hidden);
@@ -258,6 +262,7 @@ function Gallery({
       if (location.hash !== "#map" || location.pathname !== "/photos") return;
       setCity(mapSelection(new URLSearchParams(location.search)));
       setSection("map");
+      setMatching(undefined);
       setAlbum("");
       setPerson("");
       setSelected([]);
@@ -273,7 +278,7 @@ function Gallery({
   useGlobalDragCleanup(useCallback(() => setDrag(false), []));
   const { data: settings, refetch: refreshSettings } = usePictureSettings();
   const defaults = settings?.hiddenKinds ?? noExclusions;
-  const hidden = override ?? defaults;
+  const hidden = override ?? (matching ? noExclusions : defaults);
   const canShare = !!user?.roots.find((r) => r.key === root)?.caps.share;
   const [sharing, setSharing] = useState<{
     path: string;
@@ -366,6 +371,7 @@ function Gallery({
       : duplicate
         ? groups.flat()
         : (data?.photos ?? []);
+    if (matching) items = items.filter((p) => matchesExif(p, matching));
     if (section === "pictures" && !hidden.length && !search.trim())
       return items.slice().sort(oldestFirst);
     if (hidden.length)
@@ -386,6 +392,7 @@ function Gallery({
     }
     return section === "pictures" ? filtered.sort(oldestFirst) : filtered;
   }, [
+    matching,
     albums,
     peopleIndex,
     active,
@@ -491,6 +498,7 @@ function Gallery({
     view: Section = name ? "albums" : "pictures",
     id = "",
   ) {
+    setMatching(undefined);
     setSection(view);
     if (!busy) {
       setNotice("");
@@ -1209,6 +1217,23 @@ function Gallery({
               )}
             </div>
           </div>
+          {matching && (
+            <button
+              className="exif-filter"
+              aria-label="Clear EXIF filter"
+              onClick={() => {
+                setMatching(undefined);
+                setSelected([]);
+              }}
+            >
+              <Icon name="search" size={14} />
+              <span>
+                {matching.label} · {matching.make ? matching.make + " " : ""}
+                {matching.value}
+              </span>
+              <Icon name="x" size={15} />
+            </button>
+          )}
           {!dialog && !focus && feedback}
           {loadError && <p role="alert">{message(loadError)}</p>}
         </div>
@@ -1399,7 +1424,15 @@ function Gallery({
         )}
         {timeline.length > 0 && (
           <PictureTimeline
-            key={JSON.stringify([section, album, person, city, search, hidden])}
+            key={JSON.stringify([
+              section,
+              album,
+              person,
+              city,
+              search,
+              hidden,
+              matching,
+            ])}
             groups={timeline}
             latest={section === "pictures"}
             monthHost={section === "pictures" ? monthHost : null}
@@ -1547,6 +1580,11 @@ function Gallery({
               : undefined
           }
           faces={faceMatches}
+          matchExif={(key, label) => {
+            show();
+            setOverride(undefined);
+            setMatching({ ...exifMatch(focus, key), label });
+          }}
           save={writable && !deleted ? (file) => ingest([file]) : undefined}
         >
           {!dialog && feedback}

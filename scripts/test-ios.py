@@ -243,7 +243,7 @@ def smoke(directory):
         if sample := os.environ.get("DRIVE_FACE_TEST"):
             composite=directory/"faces.jpg"
             subprocess.run(["magick",sample,"-crop","140x140+170+70","+repage","-duplicate","1","+append",str(composite)],check=True)
-            subprocess.run(["exiftool","-GPSLatitude=51.2","-GPSLatitudeRef=N","-GPSLongitude=7.1","-GPSLongitudeRef=E",str(composite)],check=True)
+            subprocess.run(["exiftool","-Make=Test Camera","-Model=Example 42","-GPSLatitude=51.2","-GPSLatitudeRef=N","-GPSLongitude=7.1","-GPSLongitudeRef=E",str(composite)],check=True)
             result=json.loads(request("POST",route+"/import?name=faces.jpg",composite.read_bytes(),device)[0])
             def faces():
                 return next(p for p in catalogue()["photos"] if p["path"]==result["path"])["faces"]

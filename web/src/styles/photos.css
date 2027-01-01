@@ -1502,3 +1502,29 @@
   padding: 2px 6px;
   border-color: var(--color-accent);
 }
+.picture-details dd:has(.exif-search) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.photos-layout .picture-details .exif-search {
+  padding: 4px;
+  border: none;
+  color: var(--color-accent);
+  flex: none;
+}
+.photos-layout .exif-filter {
+  max-width: 100%;
+  border-radius: 20px;
+  background: var(--color-sidebar-active);
+  font-size: 13px;
+  padding: 5px 10px;
+  margin-bottom: 5px;
+}
+.exif-filter span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

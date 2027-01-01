@@ -32,6 +32,28 @@ export interface Photo {
   captured: string;
   favorite: boolean;
 }
+export type ExifMatch = { key: string; value: string; make?: string };
+export function exifMatch(photo: Photo, key: string): ExifMatch {
+  const value = String(photo.exif[key]).trim();
+  const make =
+    key === "Model" && photo.exif.Make != null
+      ? String(photo.exif.Make).trim()
+      : undefined;
+  return { key, value, make };
+}
+
+export function matchesExif(photo: Photo, match: ExifMatch) {
+  const normalize = (value: string | number | undefined) =>
+    String(value ?? "")
+      .trim()
+      .toLowerCase();
+  return (
+    photo.exif?.[match.key] != null &&
+    normalize(photo.exif[match.key]) === normalize(match.value) &&
+    (!match.make || normalize(photo.exif.Make) === normalize(match.make))
+  );
+}
+
 export interface Album {
   name: string;
   paths: string[];
@@ -60,11 +82,12 @@ export function dayGroups(
       p.name,
       p.tags,
       p.labels,
-      p.faces?.map(f => f.name).join(" "),
+      p.faces?.map((f) => f.name).join(" "),
       p.faces?.length ? "person people" : "",
       p.kind,
       p.captured,
-      p.captured?.slice(0,10).replaceAll("-","/") || p.path.replace(/^Pictures\//, "").slice(0, 10),
+      p.captured?.slice(0, 10).replaceAll("-", "/") ||
+        p.path.replace(/^Pictures\//, "").slice(0, 10),
     ]
       .join(" ")
       .toLocaleLowerCase();
@@ -96,12 +119,18 @@ export function peopleIn(photos: Photo[]) {
       const group = result.get(face.id);
       if (group) {
         group.count++;
-        if (face.key || (!group.face.key && face.bounds && group.face.bounds && face.bounds[2]*face.bounds[3] > group.face.bounds[2]*group.face.bounds[3])) {
+        if (
+          face.key ||
+          (!group.face.key &&
+            face.bounds &&
+            group.face.bounds &&
+            face.bounds[2] * face.bounds[3] >
+              group.face.bounds[2] * group.face.bounds[3])
+        ) {
           group.face = face;
           group.photo = photo;
         }
-      }
-      else result.set(face.id, { face, photo, count: 1 });
+      } else result.set(face.id, { face, photo, count: 1 });
     }
   }
   return [...result.values()]
