@@ -487,7 +487,7 @@ impl SearchService {
     }
 }
 
-fn root_hdd_pool<'a>(path: &Path, hdd_pools: &'a HashSet<String>) -> Option<&'a str> {
+pub(crate) fn root_hdd_pool<'a>(path: &Path, hdd_pools: &'a HashSet<String>) -> Option<&'a str> {
     let mut components = path.components();
     let _root = components.next()?;
     if components.next()?.as_os_str() != "mnt" {
@@ -497,7 +497,7 @@ fn root_hdd_pool<'a>(path: &Path, hdd_pools: &'a HashSet<String>) -> Option<&'a 
     hdd_pools.get(pool).map(String::as_str)
 }
 
-fn spinning_hdd_pools(
+pub(crate) fn spinning_hdd_pools(
     disk_state_file: Option<&Path>,
     hdd_pools: &HashSet<String>,
 ) -> HashSet<String> {

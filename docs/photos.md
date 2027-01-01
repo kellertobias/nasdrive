@@ -4,7 +4,7 @@
 
 1. Open **Settings → Pictures** to set the upload device name. Administrators can select a server-wide mode here.
 2. Choose a shared library, personal libraries or off. Upgraded installations keep previous per-account choices until an administrator selects a mode. Open **Pictures** below **Personal** on the web or in the app.
-3. Create an album with **+** and open it. Drop photos or videos anywhere in the main gallery to start importing immediately, or choose **Import**. The gallery shows progress and a **Stop** button. Importing while an album is open adds the pictures to that album. In the web **Import** dialog, drop files or click to choose them. Use **Import from share** there or in the iOS import menu to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. There is no background share scan.
+3. Create an album with **+** and open it. Drop photos or videos anywhere in the main gallery to start importing immediately, or choose **Import**. The gallery shows progress and a **Stop** button. Importing while an album is open adds the pictures to that album. In the web **Import** dialog, drop files or click to choose them. Use **Import from share** there or in the iOS import menu to bring in files already on your NAS. Choose a folder and confirm the item count. The web importer can include subfolders. Imports leave source files in place. For automatic imports, use the **_import** folder described below.
 4. Select pictures to add them to another album, set favorites or edit comma-separated tags. Select a single member to set an album cover. Search by date, original filename or tag. Removing a member or deleting an album preserves originals and other albums.
 5. On each Apple device, optionally enable **Back up photos** in Settings. Choose whether to include videos and Live Photo motion. Allow access only to items you want to upload. Existing accessible items are included. Reopen the app to resume a large backup if iOS limits background time.
 
@@ -40,19 +40,27 @@ On the web, click **Albums**, **People** or **Map** to open that view in the cen
 
 ## Local analysis
 
-The Dockerfile bundles ExifTool, OpenCV, YuNet and SFace. Model files are checked against SHA-256 digests during the build. The server runs analysis on import, including automatic backups. Face rectangles, names and numeric matching vectors live in the private database. Vectors are never sent to clients. Protect database backups accordingly. Existing libraries can be processed explicitly with **Analyze existing items** under People, Map or Duplicates. No scheduled share scan runs.
+The Dockerfile bundles ExifTool, OpenCV, YuNet and SFace. Model files are checked against SHA-256 digests during the build. The server runs analysis on import, including automatic backups. Face rectangles, names and numeric matching vectors live in the private database. Vectors are never sent to clients. Protect database backups accordingly. Existing libraries can be processed explicitly with **Analyze existing items** under People, Map or Duplicates. Automatic intake checks only the designated import folder.
 
 For a native server build, put ExifTool and Python 3.11+ on the service PATH. Install NumPy 2.2.6 and opencv-python-headless 4.12.0.88 in its Python environment. Run `sh scripts/picture-models.sh /opt/nasdrive/models` and set `NASDRIVE_FACE_MODELS=/opt/nasdrive/models` in the service. Leaving that variable unset disables face analysis in a native build. No pictures are sent to a recognition service. With `NO_SERVER_SIDE_EXECUTION` enabled, the server skips external metadata and face analysis.
 
 ## What the server keeps
 
-Deploy the matching web client and server together. Back up the database before applying migrations 013 through 018. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
+Deploy the matching web client and server together. Back up the database before applying migrations 013 through 019. Keep the application data directory outside every browsable share. Use a Unix filesystem with symlink support for the data directory and hard link support in the photos share.
 
 - The server stages uploads inside the selected share, computes SHA-256 and publishes originals at `YYYY/MM/DD/<sha256>.<extension>`. An existing destination with different bytes produces a conflict. Reimporting matching content for the same account and share reuses the catalogued original. An import from another folder can require space for a second copy.
 - The date comes from supported EXIF fields or the QuickTime movie creation time in UTC. Fallbacks include a client-provided date, the source modification date for in-share imports and the UTC import day. Missing metadata or an incorrect camera clock can affect placement.
 - In shared mode the first administrator to select a share makes their existing catalogue on that share visible to all readers. Writers can change albums, names, favorites and tags. Personal mode uses a separate catalogue and stores originals under each home’s `Pictures/` directory. Switching modes leaves files in place. Anyone with access to the share may see the original files, including embedded GPS and camera metadata.
 - Album directories under `DATA_DIR/photo-albums/<owner hash>/<root hash>/` contain symbolic links to the originals. The optional `.cover` link identifies the album cover. Preserve links as links and keep absolute mount paths stable when backing up and restoring these directories, the database and the shares together.
 - Thumbnail generation uses the server cache. JPEG, PNG, GIF, WebP, BMP and TIFF use the image pipeline. HEIC, HEIF, AVIF, MP4, MOV and RAW previews depend on the installed decoders and codecs. The Docker image includes FFmpeg and libheif tools. With `NO_SERVER_SIDE_EXECUTION` enabled, server thumbnails are disabled. Original imports can succeed even when a preview is unavailable.
+
+## Automatic imports from the NAS
+
+The server creates `_import` in the root of the Pictures share during setup. In personal mode each library has its own `Personal/Pictures/_import`. Existing libraries get the folder when the server starts. You can copy files there through Files, WebDAV or a direct share mount while the app is closed.
+
+Place supported photos, RAW files or videos directly inside the folder. The server checks for changes every 10 seconds between batches. Files must stay unchanged for at least four seconds. For long transfers, copy to a temporary filename and rename it when complete. The importer skips hidden files, nested directories, links and unsupported formats. Configured HDD pools are checked once per observed spin period when fresh telemetry confirms they are awake.
+
+Pictures uses the usual capture dates, thumbnails and duplicate detection. The upload device reads **NAS · _import**. The server leaves source files in place, so allow space for the library copy. You can remove the source after verifying the picture in your library. The server remembers processed files across restarts, including when you delete a picture from the library. Replace or modify an invalid file to retry it. Turning Pictures off stops automatic imports.
 
 ## Folders and sharing
 
@@ -74,6 +82,6 @@ cargo build --locked
 python3 scripts/test-ios.py
 ```
 
-The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Add `DRIVE_WEBKIT=1` to run the same checks in Playwright WebKit. Set `DRIVE_MEDIA_TEST=1` on macOS with ImageMagick, sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
+The harness starts a temporary local server with SQLite. Set `DRIVE_WEB_TEST=1` for Chromium interactions with playwright-core available to Node and its browser installed. Add `DRIVE_WEBKIT=1` to run the same checks in Playwright WebKit. Set `DRIVE_INBOX_TEST=1` to test unattended imports and restart behavior. Set `DRIVE_MEDIA_TEST=1` on macOS with ImageMagick, sips, exiftool and FFmpeg for capture-date, byte preservation and thumbnail checks. For simulator tests see [iOS setup](../ios/README.md).
 
 To include the optional face and map integration checks, add the Python environment to PATH, set `NASDRIVE_FACE_MODELS` to the verified model directory and set `DRIVE_FACE_TEST` to a local OpenCV sample `messi5.jpg`. The test uses a repeated face crop as two groups so it can exercise merging.

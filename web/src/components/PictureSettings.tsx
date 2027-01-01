@@ -144,6 +144,17 @@ function Options({
       </p>
       {s.root && user.roots.some((r) => r.key === s.root && r.caps.write) && (
         <>
+          <h3>Automatic imports</h3>
+          <p>
+            Drop photos or videos directly into{" "}
+            <strong>
+              {s.mode === "personal"
+                ? "Personal/Pictures/_import"
+                : (s.root === "~" ? "Personal" : s.root) + "/_import"}
+            </strong>
+            . The server copies them into your library and leaves the source
+            files in place.
+          </p>
           <h3>Source folders</h3>
           <p>
             Choose “Add to Pictures” on a folder in Files, or browse here.

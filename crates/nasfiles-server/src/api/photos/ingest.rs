@@ -7,7 +7,7 @@ use futures_lite::StreamExt;
 use time::{Date, OffsetDateTime, PrimitiveDateTime, macros::format_description};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Options {
     name: Option<String>,
     date: Option<String>,
@@ -223,6 +223,44 @@ pub async fn import(
     Query(options): Query<Options>,
     body: Body,
 ) -> Result<Json<Value>, Status> {
+    process(state, user, root, options, body, None).await
+}
+
+pub(super) async fn from_inbox(
+    state: &AppState,
+    user: &AuthUser,
+    root: &str,
+    pending: &inbox::Pending,
+) -> Result<(), Status> {
+    let (file, modified) = pending.open().await?;
+    let options = Options {
+        name: Some(pending.name.clone()),
+        device: Some("NAS · _import".into()),
+        date: Some(OffsetDateTime::from(modified).date().to_string()),
+        backup_mode: Some(pending.mode.to_owned()),
+        ..Default::default()
+    };
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+    let _ = process(
+        state.clone(),
+        user.clone(),
+        root.to_owned(),
+        options,
+        body,
+        Some(pending),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn process(
+    state: AppState,
+    user: AuthUser,
+    root: String,
+    options: Options,
+    body: Body,
+    pending: Option<&inbox::Pending>,
+) -> Result<Json<Value>, Status> {
     let scope = policy::catalogue(&state.pool, &user.user_id, &root).await?;
     if let Some(expected) = &options.backup_mode {
         let active = policy::configured(&state.pool).await?;
@@ -339,8 +377,11 @@ pub async fn import(
     if policy::catalogue(&state.pool, &user.user_id, &root).await? != scope {
         return Err(Status::CONFLICT);
     }
+    let lock = guard(&scope, &root).await;
+    if let Some(drop) = pending {
+        drop.verify(&state, &user, &root).await?;
+    }
     let user = &scope;
-    let lock = guard(user, &root).await;
     let target = if let Some(name) = options.album {
         let dir = album(&album_root(&state, user, &root, false).await?, &name)?;
         directory(&dir, false).await?;
@@ -403,6 +444,7 @@ pub async fn import(
         Err(e) => return Err(internal(e)),
     };
     drop(temp);
+    let mut tx = state.pool.begin().await.map_err(internal)?;
     sqlx::query(
         "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device,screenshot)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -420,9 +462,13 @@ pub async fn import(
     .bind(captured)
     .bind(device.trim())
     .bind(i64::from(options.screenshot.unwrap_or(false)))
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    if let Some(drop) = pending {
+        drop.record(&mut tx, user, &root).await?;
+    }
+    tx.commit().await.map_err(internal)?;
     if let Some(dir) = target {
         member(&dir, &dest, &path, true).await?
     }

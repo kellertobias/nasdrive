@@ -99,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
     // Build app state
     let state = state::AppState::new(config, pool)?;
     state.search.spawn_refresh_loop();
+    api::photos::spawn_inbox(state.clone());
 
     // Spawn daily share audit background task
     auth::share_audit::spawn_daily_retention_cleanup(state.clone());

@@ -134,9 +134,13 @@ pub async fn select(
         }
         match mode.as_str() {
             "off" if root.is_empty() => (),
-            "personal" if root == "~" && state.config.home_folder_root.is_some() => (),
+            "personal" if root == "~" && state.config.home_folder_root.is_some() => {
+                if user.has_home {
+                    inbox::ensure(&state, &user, &root, &mode).await?;
+                }
+            }
             "shared" if !root.is_empty() && root != "~" => {
-                writable(&state, &user, &root)?;
+                inbox::ensure(&state, &user, &root, &mode).await?;
             }
             _ => return Err(Status::BAD_REQUEST),
         }
@@ -161,11 +165,12 @@ pub async fn select(
                 .await
                 .map_err(internal)?;
         } else {
-            writable(&state, &user, &root)?;
+            inbox::ensure(&state, &user, &root, "legacy").await?;
             sqlx::query("INSERT INTO photo_settings(owner_id,root_key) VALUES($1,$2) ON CONFLICT(owner_id) DO UPDATE SET root_key=excluded.root_key")
             .bind(&user.user_id).bind(root).execute(&state.pool).await.map_err(internal)?;
         }
     }
+    inbox::policy_changed();
     Ok(Status::NO_CONTENT)
 }
 

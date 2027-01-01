@@ -80,7 +80,12 @@ def smoke(directory):
         file.parent.mkdir(parents=True)
         request("PUT", "/webdav/Photos/" + path, data, device, 201)
         route = "/api/photos/Photos"
+        inbox = photos / "_import"
+        inbox.symlink_to(directory/"homes", target_is_directory=True)
+        request("PUT", "/api/photos", {"root":"Photos"}, device, 409)
+        inbox.unlink()
         request("PUT", "/api/photos", {"root":"Photos"}, device, 204)
+        assert inbox.is_dir() and not inbox.is_symlink()
         request("PUT", "/api/photos", {"root":"private"}, device, 403)
         request("POST", route+"/import", b"arbitrary bytes", device, 415)
         for brand in (b"heic", b"mp42"):
@@ -300,7 +305,52 @@ def smoke(directory):
             assert dict(root="Photos",path="2024") in sources
         request("POST",route+"/sources",dict(root="Photos",path="Folder",remove=True),device,204)
         assert dict(root="Photos",path="Folder") not in json.loads(request("GET","/api/photos",cookie=device)[0])["sources"]
+        def eventually(predicate, timeout=30):
+            deadline = time.monotonic() + timeout
+            while not predicate():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Timed out waiting for Pictures inbox")
+                time.sleep(0.25)
+
+        if os.environ.get("DRIVE_INBOX_TEST"):
+            # Simulate upgrading a server with an existing library but no inbox.
+            server.terminate()
+            server.wait()
+            inbox.rmdir()
+            server = start()
+            eventually(inbox.is_dir)
+            before_drop = {p["path"] for p in catalogue()["photos"]}
+            drop = inbox / "Screenshot 2025-01-03.png"
+            # PNG decoders ignore bytes following IEND. Keep distinct hashes.
+            drop.write_bytes(data + b"first drop")
+            (inbox / "alias.png").symlink_to(file)
+            (inbox / "broken.jpg").write_bytes(b"not an image")
+            (inbox / ".temp.png").write_bytes(data + b"hidden")
+            (inbox / "nested").mkdir()
+            (inbox / "nested"/"skip.png").write_bytes(data + b"nested")
+            os.utime(drop, (1735905600,1735905600))
+            eventually(lambda: any(p["name"] == drop.name for p in catalogue()["photos"]))
+            result = next(p for p in catalogue()["photos"] if p["name"] == drop.name)
+            assert {p["path"] for p in catalogue()["photos"]} == before_drop | {result["path"]}
+            assert result["path"].startswith("2025/01/03/") and result["kind"]=="screenshot"
+            assert result["device"]=="NAS · _import"
+            assert (photos/result["path"]).read_bytes()==drop.read_bytes()
+            assert (inbox/"broken.jpg").read_bytes()==b"not an image"
+            change("trash",path=result["path"])
+            # An unchanged source must not undo the deletion on restart.
+            server.terminate()
+            server.wait()
+            (inbox / "broken.jpg").write_bytes(data + b"second drop")
+            server = start()
+            eventually(lambda: any(p["name"]=="broken.jpg" for p in catalogue()["photos"]))
+            after = catalogue()
+            assert [p["name"] for p in after["photos"] if p["path"] not in before_drop] == ["broken.jpg"]
+            assert any(p["path"] == result["path"] for p in after["deleted"])
+            assert drop.exists() and (inbox/"alias.png").is_symlink()
+            print("Shared inbox, startup provisioning, invalid files, links and restart receipts passed")
         policy("personal","~")
+        personal_inbox = directory / "homes" / "testuser" / "Pictures" / "_import"
+        assert personal_inbox.is_dir() and not personal_inbox.is_symlink()
         request("GET",route,cookie=device,expected=403)
         request("POST",route+"/import",data,device,403)
         home=json.loads(request("POST","/api/photos/~/import?date=2024-02-29",data,device)[0])
@@ -318,6 +368,15 @@ def smoke(directory):
         bearer=json.loads(request("POST",public+"/auth",{"password":"test-password"})[0])["bearer"]
         assert len(members())==1
         assert request("GET",public+"/download?path="+members()[0]["name"],bearer=bearer)[0]==data
+        if os.environ.get("DRIVE_INBOX_TEST"):
+            (personal_inbox / "private.png").write_bytes(data + b"personal drop")
+            def personal_photos():
+                return json.loads(request("GET", "/api/photos/~", cookie=device)[0])["photos"]
+            eventually(lambda: any(p["name"] == "private.png" for p in personal_photos()))
+            assert len(personal_photos()) == 2
+            assert json.loads(request("GET","/api/photos/~",cookie=outside)[0])["photos"]==[]
+            eventually((directory / "homes" / "outsider" / "Pictures" / "_import").is_dir)
+            print("Personal inbox and account isolation passed")
         policy("off","")
         request("GET",public+"/list?path=",bearer=bearer,expected=404)
         request("GET","/api/photos/~",cookie=device,expected=403)
