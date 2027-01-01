@@ -37,11 +37,39 @@ We are not trying to replace Nextcloud, Dropbox, or a full document collaboratio
 
 ## Pictures
 
-Open **Pictures** below **Personal** in the sidebar or visit `/photos`. In **Settings → Pictures**, administrators can choose a shared library or a separate Pictures folder for each user. Set your upload device name there too. Use **Add to Pictures** on a folder to browse it from Pictures. Share individual originals or live albums with a link. The [photo library](docs/photos.md) syncs albums, people, favorites, tags and covers across the web, iPhone and iPad. Albums use symbolic links so one original can belong to several albums.
+Open **Pictures** below **Personal** or visit `/photos`. In **Settings → Pictures**, choose a shared library or a personal library for each user. The selected share appears once in navigation, under Pictures.
 
-## iPhone and iPad
+- **Import photos and videos** by dropping files into Pictures, choosing a folder on a share or copying files into `_import` and its subfolders. NASDrive scans every 15 minutes or on demand. The file operations bar shows progress and estimated time remaining. Failed imports stay in the folder.
+- **Organize the library** with albums, favorites, tags and saved type filters. Select a photo to edit its capture date or type in the sidebar. Albums use symbolic links, so one original can appear in several albums. Share a photo or a live album by link.
+- **Find a photo** by date, tag, person or locally detected subject. Use the magnifying glass beside an EXIF value to find matching pictures from the same camera model. Explore clustered map previews and browse by city.
+- **Manage people** by naming a face group, choosing a key picture, correcting a mistaken match or comparing portraits before merging groups. The person sidebar shows photo counts by year.
 
-The [NASDrive iOS project](ios/README.md) includes device pairing, an Apple Files extension, offline copies and optional photo backup. It requires the matching web client and server from this checkout. See the [distribution checklist](ios/AppStore.md) for signing and device verification.
+See the [Pictures guide](docs/photos.md) for setup, import safety and local analysis.
+
+![Pictures in the web client with the timeline and selection sidebar](docs/assets/screenshots/web-pictures.webp)
+
+### Pictures on iPhone
+
+<p align="center">
+  <img src="docs/assets/screenshots/ios-pictures.webp" alt="Pictures timeline" width="190">
+  <img src="docs/assets/screenshots/ios-albums.webp" alt="Albums" width="190">
+  <img src="docs/assets/screenshots/ios-viewer.webp" alt="Photo viewer" width="190">
+</p>
+
+### NASDrive on iPhone
+
+**Coming soon.** Keep files in sync for offline access, back up photos and videos, and sign in using a local account or the single sign-on provider configured on your server.
+
+<p align="center">
+  <img src="docs/assets/screenshots/ios-files.webp" alt="Files and shares" width="190">
+  <img src="docs/assets/screenshots/ios-share.webp" alt="Share a file" width="190">
+  <img src="docs/assets/screenshots/ios-offline.webp" alt="Offline copies" width="190">
+  <img src="docs/assets/screenshots/ios-settings.webp" alt="Settings and storage shares" width="190">
+</p>
+
+[Explore the interactive previews](https://tobisk.de/software/nas-drive#pictures) or see the [iOS project](ios/README.md) and [distribution checklist](ios/AppStore.md).
+
+The screenshots use CC0 photographs of Darmstadt by [Gerda Arendt](https://commons.wikimedia.org/wiki/File:Mathildenh%C3%B6he,_Darmstadt.jpg) and [Wulfnoth15](https://commons.wikimedia.org/wiki/File:Darmstadt_Residenzschloss_09.jpg).
 
 ## Quick Start
 
@@ -191,7 +219,7 @@ NASDrive server
 
 ### Code Safaris — guided tours of the source
 
-Want the longer version? **[Take a code safari →](https://kellertobias.github.io/tobisk-nasfiles/)**
+Want the longer version? **[Take a code safari →](https://kellertobias.github.io/nasdrive/)**
 
 Code safaris are guided walkthroughs that follow real control flow through the
 codebase, in a read-only IDE-style viewer — file tree on the left, the actual
