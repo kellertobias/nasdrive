@@ -404,7 +404,11 @@ fn awake(state: &AppState) -> HashSet<String> {
     spinning_hdd_pools(Some(path), &config.search_hdd_pools)
 }
 
-fn candidates(dir: PathBuf, mode: &'static str) -> Result<Vec<Pending>, Status> {
+fn candidates(
+    dir: PathBuf,
+    mode: &'static str,
+    mut found: impl FnMut(usize),
+) -> Result<Vec<Pending>, Status> {
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
@@ -471,6 +475,9 @@ fn candidates(dir: PathBuf, mode: &'static str) -> Result<Vec<Pending>, Status> 
                 stamp,
                 mode,
             });
+            if pending.len().is_multiple_of(256) {
+                found(pending.len());
+            }
         }
     }
     Ok(pending)
@@ -482,7 +489,7 @@ async fn scan(
     root: &str,
     mode: &'static str,
     progress: &mut jobs::Progress,
-    update: impl Fn(&jobs::Progress),
+    update: impl Fn(&jobs::Progress) + Send + Clone + 'static,
 ) -> Result<(), Status> {
     if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool)) {
         return Err(Status::LOCKED);
@@ -498,9 +505,17 @@ async fn scan(
     }
     let dir = ensure(state, &user, root, mode).await?;
     let owner = policy::catalogue(&state.pool, id, root).await?;
-    let pending = tokio::task::spawn_blocking(move || candidates(dir, mode))
-        .await
-        .map_err(internal)??;
+    update(progress);
+    let mut discovery = progress.clone();
+    let publish = update.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        candidates(dir, mode, |found| {
+            discovery.total = found;
+            publish(&discovery);
+        })
+    })
+    .await
+    .map_err(internal)??;
     if pending.is_empty() {
         return Ok(());
     }
@@ -528,6 +543,8 @@ async fn scan(
         })
         .collect();
     progress.total = pending.len() + progress.failed;
+    progress.phase = "checking";
+    progress.check_until = Some(std::time::Instant::now() + SETTLE);
     update(progress);
     if pending.is_empty() {
         return Ok(());
@@ -535,6 +552,9 @@ async fn scan(
     // One settling interval per snapshot, never one per file. A manual
     // request only changes when we start, not these safety checks.
     sleep(SETTLE).await;
+    progress.check_until = None;
+    progress.phase = "importing";
+    update(progress);
     for (drop, cleanup_only) in pending {
         if hdd(state, root).is_some_and(|pool| !awake(state).contains(pool)) {
             return Err(Status::LOCKED);
@@ -681,7 +701,7 @@ mod tests {
         }
         fs::symlink(&root, root.join("loop")).await?;
         fs::symlink(temp.path(), root.join("link")).await?;
-        let mut files = candidates(root.clone(), "shared").unwrap();
+        let mut files = candidates(root.clone(), "shared", |_| {}).unwrap();
         files.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].name, "a/IMG.png");

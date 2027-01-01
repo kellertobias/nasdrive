@@ -9,7 +9,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { formatDate, formatFileSize, getFileIcon } from "../lib/icons";
 import { AppLogo } from "./AppLogo";
-import { transferProgressPercent, useTransferJobs } from "../lib/transferJobs";
+import { scanSummary } from "../lib/pictureScan";
+import { PictureScanProgress } from "./PictureScanProgress";
+import { transferProgressPercent, useFileOperations } from "../lib/transferJobs";
 
 interface TopBarProps {
   user: UserInfo | null;
@@ -120,7 +122,19 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
   // invalidates the listing, tree and roots queries. That invalidation is what finally
   // makes the copied files appear.
 
-  const transferJobs = useTransferJobs(Boolean(user));
+  const { jobs: transferJobs, scan } = useFileOperations(Boolean(user));
+  const activeScan = scan?.running && scan.root === picturePolicy?.root ? scan : null;
+  const summary = activeScan ? scanSummary(activeScan) : null;
+  const previousScan = useRef<string | null>(null);
+  useEffect(() => {
+    if (scan?.running) {
+      previousScan.current = scan.id;
+    } else if (scan && scan.id === previousScan.current) {
+      previousScan.current = null;
+      void queryClient.invalidateQueries({ queryKey: ["photos", scan.root] });
+      void queryClient.invalidateQueries({ queryKey: ["listing", scan.root] });
+    }
+  }, [scan, queryClient]);
 
   const {
     activeTransferJobs,
@@ -141,6 +155,9 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
       activeTransferCount: active.length,
     };
   }, [transferJobs]);
+  const showOperations = visibleTransferJobs.length > 0 || !!activeScan;
+  if (!showOperations && transferMenuOpen) setTransferMenuOpen(false);
+
   const activeOperation = activeTransferJobs.some(
     (job) => job.operation === "delete",
   )
@@ -179,6 +196,15 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
   const remainingLabel = formatRemainingTime(
     estimateRemainingMs(activeTransferJobs),
   );
+  const barPercent = summary ? summary.percent : progressPct;
+  const barTitle = summary
+    ? summary.title + (visibleTransferJobs.length ? " +" + visibleTransferJobs.length : "")
+    : activeTransferCount > 0
+      ? `${activeOperation} ${activeTransferCount > 1 ? `${activeTransferCount} jobs` : `${activeTransferJobs[0]?.paths.length ?? 0} item(s)`}`
+      : `${pausedTransferJobs.length} job${pausedTransferJobs.length === 1 ? "" : "s"} need attention`;
+  const barDetail = summary
+    ? summary.label
+    : activeTransferCount > 0 ? `${progressLabel} · ${remainingLabel}` : "Resume or clean up recovered work";
   const cancelTransferMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelFileJob(jobId),
     onSettled: () => {
@@ -399,12 +425,13 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
 
       <div style={{ flex: 1 }} />
 
-      {visibleTransferJobs.length > 0 && (
+      {showOperations && (
         <div ref={transferMenuRef} style={{ position: "relative" }}>
           <button
             type="button"
             onClick={() => setTransferMenuOpen((open) => !open)}
             title="File operation details"
+            aria-label={`File operation details, ${barTitle}, ${barDetail}`}
             aria-haspopup="menu"
             aria-expanded={transferMenuOpen}
             style={{
@@ -423,7 +450,7 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
             }}
           >
             <Icon
-              name={pausedTransferJobs.length > 0 ? "alertTriangle" : "upload"}
+              name={pausedTransferJobs.length > 0 ? "alertTriangle" : activeScan ? "folderSearch" : "upload"}
               size={15}
               color="var(--color-accent)"
             />
@@ -446,9 +473,7 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {activeTransferCount > 0
-                    ? `${activeOperation} ${activeTransferCount > 1 ? `${activeTransferCount} jobs` : `${activeTransferJobs[0]?.paths.length ?? 0} item(s)`}`
-                    : `${pausedTransferJobs.length} job${pausedTransferJobs.length === 1 ? "" : "s"} need attention`}
+                  {barTitle}
                 </span>
                 <span
                   className="app-topbar-transfer-percent tabular-nums"
@@ -457,7 +482,7 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
                     color: "var(--color-fg-muted)",
                   }}
                 >
-                  {progressPct}%
+                  {barPercent === undefined ? "" : barPercent + "%"}
                 </span>
               </div>
               <div
@@ -470,9 +495,10 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
                 }}
               >
                 <div
+                  className={barPercent === undefined ? "operation-progress-indeterminate" : undefined}
                   style={{
                     height: "100%",
-                    width: `${progressPct}%`,
+                    width: barPercent === undefined ? "33%" : `${barPercent}%`,
                     borderRadius: 2,
                     background: "var(--color-accent)",
                     transition: "width 200ms ease-out",
@@ -488,11 +514,15 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
                   whiteSpace: "nowrap",
                 }}
               >
-                {activeTransferCount > 0
-                  ? `${progressLabel} · ${remainingLabel}`
-                  : "Resume or clean up recovered work"}
+                {barDetail}
               </div>
             </div>
+            {activeScan && (
+              <span className="mobile-operation">
+                <span className={barPercent === undefined ? "operation-progress-indeterminate" : undefined}
+                  style={{width: barPercent === undefined ? "33%" : barPercent + "%"}} />
+              </span>
+            )}
             <Icon name="chevronDown" size={14} color="var(--color-fg-subtle)" />
           </button>
 
@@ -515,7 +545,7 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
                 padding: "var(--space-2)",
                 zIndex: 60,
               }}
-              className="fade-in"
+              className="fade-in file-operation-menu"
             >
               <div
                 style={{
@@ -528,6 +558,7 @@ export function TopBar({ user, onMobileSidebarToggle, search }: TopBarProps) {
               >
                 File operations
               </div>
+              {activeScan && <PictureScanProgress scan={activeScan} />}
               {visibleTransferJobs.map((job) => (
                 <TransferJobMenuItem
                   key={job.id}

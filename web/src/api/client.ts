@@ -438,6 +438,25 @@ export interface SearchResponse {
   index_ready: boolean;
 }
 
+export interface PictureScan {
+  id: string;
+  root: string;
+  running: boolean;
+  phase: "queued" | "discovering" | "checking" | "importing" | "finished";
+  check_seconds: number;
+  total: number;
+  imported: number;
+  deferred: number;
+  failed: number;
+  retained: number;
+  error: string | null;
+}
+
+export interface FileOperations {
+  jobs: TransferJob[];
+  picture_scan?: PictureScan | null;
+}
+
 export interface TransferJob {
   id: string;
   operation: "move" | "copy" | "delete";
@@ -799,7 +818,7 @@ export const api = {
       },
     ),
 
-  transferJobs: () => apiFetch<{ jobs: TransferJob[] }>("/api/transfer-jobs"),
+  transferJobs: () => apiFetch<FileOperations>("/api/transfer-jobs"),
 
   cancelTransferJob: (jobId: string) =>
     apiFetch<{ ok: boolean }>(

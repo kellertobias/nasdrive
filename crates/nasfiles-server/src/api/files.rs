@@ -621,7 +621,10 @@ pub async fn list_transfer_jobs(
     CurrentUser(user): CurrentUser,
 ) -> Result<impl IntoResponse, ops::FileOpError> {
     let jobs = state.file_jobs.list_for_user(&user.user_id).await?;
-    Ok(Json(serde_json::json!({ "jobs": jobs })))
+    let picture_scan = state.picture_scans.for_user(&state, &user).await;
+    Ok(Json(
+        serde_json::json!({ "jobs": jobs, "picture_scan": picture_scan }),
+    ))
 }
 
 /// POST /api/file-jobs/:job_id/resume — resume a paused/recoverable file job.

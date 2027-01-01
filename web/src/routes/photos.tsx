@@ -999,8 +999,7 @@ function Gallery({
               )}
               {writable && !deleted && (
                 <PictureImport
-                  scanUrl={url + "/scan"}
-                  onScanned={() => void refetch()}
+                  root={root}
                   album={active?.name}
                   busy={busy}
                   empty={emptyLibrary}

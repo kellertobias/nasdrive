@@ -318,7 +318,12 @@ def smoke(directory):
                 return json.loads(request("GET", scan_url, cookie=device)[0])
             started = json.loads(request("POST", scan_url, cookie=device, expected=202)[0])
             assert started["running"]
-            eventually(lambda: status()["total"] > 0)
+            eventually(lambda: status()["phase"] == "checking")
+            displayed = json.loads(request("GET", "/api/transfer-jobs", cookie=device)[0])["picture_scan"]
+            assert displayed["id"] == started["id"] and displayed["root"] == endpoint.split("/")[-1]
+            assert displayed["phase"] == "checking" and 0 < displayed["check_seconds"] <= 60
+            for other in (reader_cookie, outside):
+                assert json.loads(request("GET", "/api/transfer-jobs", cookie=other)[0]).get("picture_scan") is None
             joined = json.loads(request("POST", scan_url, cookie=device, expected=202)[0])
             assert joined["running"] and joined["total"] == status()["total"]
             if changing:
@@ -327,7 +332,7 @@ def smoke(directory):
                 changing.write_bytes(changing.read_bytes() + b"finished")
             eventually(lambda: not status()["running"], timeout=110)
             finished = status()
-            assert not finished["error"], finished
+            assert finished["phase"] == "finished" and not finished["error"], finished
             return finished
 
         if os.environ.get("DRIVE_INBOX_TEST"):

@@ -384,11 +384,24 @@ private struct InboxScan: Decodable {
     let running: Bool
     let total, imported, deferred, failed, retained: Int
     let error: String?
+    let phase, root: String?
+    let check_seconds: Int?
+
+    private var done: Int { imported + deferred + failed + retained }
+
+    var fraction: Double? {
+        guard total > 0, phase == "importing" || (phase == nil && done > 0) else { return nil }
+        return min(1, Double(done) / Double(total))
+    }
 
     var message: String {
         if let error { return error }
-        let done = imported + deferred + failed + retained
-        if running && done == 0 {
+        if running && phase == "queued" { return "Pictures scan queued…" }
+        if running && phase == "discovering" { return "Scanning _import… \(total) files found" }
+        if running && phase == "checking", let seconds = check_seconds {
+            return "Checking \(total) files for changes · \(seconds)s left"
+        }
+        if running && done == 0 && phase != "importing" {
             return total == 0 ? "Scanning _import and its subfolders…" : "Checking \(total) files for at least one minute…"
         }
         if total == 0 { return "No photos or videos found in _import." }
@@ -400,32 +413,52 @@ private struct InboxScan: Decodable {
     }
 }
 
+private struct FileOperations: Decodable {
+    let picture_scan: InboxScan?
+}
+
 struct PhotosView: View {
     @EnvironmentObject var model: Library
     @State private var scanning = false
     @State private var scanMessage = ""
+    @State private var scanFraction: Double?
     @State private var scanTask: Task<Void, Never>?
 
-    private func scanInbox() {
+    private func watchForScans() async {
+        guard let drive = model.drive, writable, !model.photoRoot.isEmpty else { return }
+        while !Task.isCancelled {
+            if !scanning, let response = try? await drive.send(["api", "transfer-jobs"]),
+                let operations = try? JSONDecoder().decode(FileOperations.self, from: response.0),
+                let scan = operations.picture_scan, scan.running, scan.root == model.photoRoot,
+                !Task.isCancelled, model.drive?.account == drive.account, !scanning {
+                scanInbox(existing: scan)
+            }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
+    private func scanInbox(existing: InboxScan? = nil) {
         guard let drive = model.drive, !scanning, writable else { return }
         let root = model.photoRoot
         scanning = true
-        scanMessage = "Scanning _import and its subfolders…"
+        scanFraction = existing?.fraction
+        scanMessage = existing?.message ?? "Scanning _import and its subfolders…"
         scanTask = Task {
             defer { if !Task.isCancelled { scanning = false } }
             do {
-                var method = "POST"
+                var method = existing == nil ? "POST" : "GET"
                 while !Task.isCancelled {
                     let data = try await drive.send(["api", "photos", root, "scan"], method).0
                     guard !Task.isCancelled, model.drive?.account == drive.account, model.photoRoot == root else { return }
                     let scan = try JSONDecoder().decode(InboxScan.self, from: data)
                     scanMessage = scan.message
+                    scanFraction = scan.fraction
                     if !scan.running {
                         try await model.reloadPhotos()
                         return
                     }
                     method = "GET"
-                    try await Task.sleep(for: .seconds(4))
+                    try await Task.sleep(for: .seconds(scan.phase == "checking" ? 1 : 4))
                 }
             } catch {
                 if !Task.isCancelled { scanMessage = error.localizedDescription }
@@ -437,6 +470,7 @@ struct PhotosView: View {
         scanTask?.cancel()
         scanTask = nil
         scanning = false
+        scanFraction = nil
         scanMessage = ""
     }
 
@@ -954,7 +988,10 @@ struct PhotosView: View {
             collections(items)
             if !scanMessage.isEmpty {
                 HStack {
-                    if scanning { ProgressView() }
+                    if scanning {
+                        ProgressView(value: scanFraction).progressViewStyle(.linear)
+                            .frame(width: 84).accessibilityLabel("Pictures scan")
+                    }
                     Text(scanMessage).font(.footnote)
                     if !scanning { Button("Dismiss") { scanMessage = "" } }
                 }.padding()
@@ -1116,6 +1153,7 @@ struct PhotosView: View {
         ) {
             detail
         }
+        .task(id: [model.key, model.photoRoot, String(writable)]) { await watchForScans() }
         .onDisappear { stopScanUpdates() }
         .onChange(of: model.photoRoot) { _, _ in
             stopScanUpdates()

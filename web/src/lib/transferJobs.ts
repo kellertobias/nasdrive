@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
 import api from "../api/client";
 import type { TransferJob } from "../api/client";
 
@@ -30,7 +29,7 @@ function isInterestingTransferJob(job: TransferJob) {
  * so this is a single request regardless of how many components subscribe, and
  * `jobs` keeps a stable identity between polls that return the same data.
  */
-export function useTransferJobs(enabled: boolean) {
+export function useFileOperations(enabled: boolean) {
   const { data } = useQuery({
     queryKey: ["transfer-jobs"],
     queryFn: api.transferJobs,
@@ -40,11 +39,16 @@ export function useTransferJobs(enabled: boolean) {
     refetchInterval: (query) => {
       if (!enabled) return false;
       const jobs = query.state.data?.jobs ?? [];
-      return jobs.some(isInterestingTransferJob) ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+      return query.state.data?.picture_scan?.running || jobs.some(isInterestingTransferJob)
+        ? ACTIVE_POLL_MS : IDLE_POLL_MS;
     },
   });
 
-  return useMemo(() => data?.jobs ?? EMPTY_JOBS, [data?.jobs]);
+  return { jobs: data?.jobs ?? EMPTY_JOBS, scan: data?.picture_scan };
+}
+
+export function useTransferJobs(enabled: boolean) {
+  return useFileOperations(enabled).jobs;
 }
 
 /** Shared empty array so "no jobs" is a stable reference across renders. */

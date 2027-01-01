@@ -1,45 +1,20 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { getExternalDropFiles, hasExternalFileDrag } from "../lib/fileDrag";
-import { apiFetch } from "../api/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { useFileOperations } from "../lib/transferJobs";
+import { PictureScanProgress } from "./PictureScanProgress";
+import { apiFetch, type PictureScan, type FileOperations } from "../api/client";
 import { Icon } from "./Icon";
 
-type Scan = {
-  running: boolean;
-  total: number;
-  imported: number;
-  deferred: number;
-  failed: number;
-  retained: number;
-  error?: string;
-};
-
-function report(scan: Scan) {
-  if (scan.error) return scan.error;
-  const done = scan.imported + scan.deferred + scan.failed + scan.retained;
-  if (scan.running && !done) return scan.total
-    ? "Checking " + scan.total + " files for changes. This takes at least a minute."
-    : "Scanning _import and its subfolders…";
-  if (!scan.total) return "No photos or videos found in _import.";
-  return [
-    scan.running ? "Scanning " + done + " of " + scan.total : "Scan complete",
-    scan.imported + " imported",
-    scan.deferred ? scan.deferred + " still copying or unavailable" : "",
-    scan.failed ? scan.failed + " failed" : "",
-    scan.retained ? scan.retained + " kept in _import" : "",
-  ].filter(Boolean).join(" · ");
-}
-
 export function PictureImport({
-  scanUrl,
-  onScanned,
+  root,
   album,
   busy,
   empty,
   upload,
   browse,
 }: {
-  scanUrl: string;
-  onScanned: () => void;
+  root: string;
   album?: string;
   busy: boolean;
   empty: boolean;
@@ -49,41 +24,26 @@ export function PictureImport({
   const panel = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
-  const [scan, setScan] = useState<Scan>();
+  const queryClient = useQueryClient();
+  const operations = useFileOperations(true);
+  const scan = operations.scan?.root === root ? operations.scan : null;
   const [scanError, setScanError] = useState("");
   const [starting, setStarting] = useState(false);
-  const completed = useEffectEvent(onScanned);
-  useEffect(() => {
-    if (!scan?.running) return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const current = await apiFetch<Scan>(scanUrl);
-        if (!cancelled) {
-          setScan(current);
-          if (!current.running) completed();
-        }
-      } catch {
-        if (!cancelled) {
-          setScan(undefined);
-          setScanError("Unable to check scan progress. Reopen Import to try again.");
-        }
-      }
-    }, 3500);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [scan, scanUrl]);
-  async function checkScan(start: boolean) {
+  async function startScan() {
     if (scan?.running || starting) return;
     setStarting(true);
     setScanError("");
     try {
-      const current = await apiFetch<Scan>(scanUrl, { method: start ? "POST" : "GET" });
-      if (start || current.running || current.total || current.error) setScan(current);
+      const current = await apiFetch<PictureScan>("/api/photos/" + encodeURIComponent(root) + "/scan", {
+        method: "POST",
+      });
+      // Show the job immediately, including when the transfer poll is idle.
+      queryClient.setQueryData<FileOperations>(["transfer-jobs"], (old) => ({
+        jobs: old?.jobs ?? [], picture_scan: current,
+      }));
+      void queryClient.invalidateQueries({ queryKey: ["transfer-jobs"] });
     } catch {
-      setScanError(start ? "Unable to start a scan." : "Scan status unavailable.");
+      setScanError("Unable to start a scan.");
     } finally {
       setStarting(false);
     }
@@ -101,7 +61,8 @@ export function PictureImport({
         aria-haspopup="dialog"
         onClick={() => {
           panel.current?.showModal();
-          void checkScan(false);
+          setScanError("");
+          void queryClient.invalidateQueries({ queryKey: ["transfer-jobs"] });
         }}
       >
         <Icon name="upload" size={16} /> Import
@@ -181,7 +142,7 @@ export function PictureImport({
         <button
           className="picture-browse picture-scan"
           disabled={busy || starting || scan?.running}
-          onClick={() => void checkScan(true)}
+          onClick={() => void startScan()}
         >
           <Icon name="folderSearch" />
           Scan file system
@@ -192,7 +153,7 @@ export function PictureImport({
           {" "}Runs every 15 minutes. You can close this window.
         </p>
         {scanError ? <p role="alert">{scanError}</p> : scan && (
-          <p role="status">{report(scan)}</p>
+          <PictureScanProgress scan={scan} />
         )}
       </dialog>
     </>

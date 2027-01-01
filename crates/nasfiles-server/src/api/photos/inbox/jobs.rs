@@ -5,7 +5,13 @@ type Key = (String, String);
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct Progress {
+    id: String,
+    root: String,
     running: bool,
+    pub(super) phase: &'static str,
+    #[serde(skip)]
+    pub(super) check_until: Option<std::time::Instant>,
+    check_seconds: u64,
     pub(super) total: usize,
     pub(super) imported: usize,
     pub(super) deferred: usize,
@@ -28,21 +34,60 @@ struct Job {
 
 impl Scans {
     fn status(&self, key: &Key) -> Progress {
-        self.entries
+        let mut report = self
+            .entries
             .lock()
             .unwrap()
             .get(key)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(deadline) = report.check_until {
+            report.check_seconds = deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .div_ceil(1000) as u64;
+        }
+        report
     }
 
-    fn claim(&self, key: Key) -> Result<Job, Progress> {
+    /// The transfer menu is global. Resolve the current catalogue without
+    /// opening its filesystem, and never leak a different user's scan.
+    pub async fn for_user(&self, state: &AppState, user: &AuthUser) -> Option<Progress> {
+        if self.entries.lock().unwrap().is_empty() {
+            return None;
+        }
+        let policy = policy::configured(&state.pool).await.ok()?;
+        let root = match policy.as_deref() {
+            Some("") => return None,
+            Some(root) => root.to_owned(),
+            None => sqlx::query_scalar::<_, String>(
+                "SELECT root_key FROM photo_settings WHERE owner_id=$1",
+            )
+            .bind(&user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()??,
+        };
+        if !user.can_read(&root) || !user.can_write(&root) {
+            return None;
+        }
+        let scope = policy::catalogue(&state.pool, &user.user_id, &root)
+            .await
+            .ok()?;
+        let progress = self.status(&(scope, root));
+        (!progress.id.is_empty()).then_some(progress)
+    }
+
+    fn claim(&self, key: Key) -> Result<Job, ()> {
         let mut entries = self.entries.lock().unwrap();
         let entry = entries.entry(key.clone()).or_default();
         if entry.running {
-            return Err(entry.clone());
+            return Err(());
         }
         *entry = Progress {
+            id: uuid::Uuid::new_v4().to_string(),
+            root: key.1.clone(),
+            phase: "queued",
             running: true,
             ..Default::default()
         };
@@ -56,16 +101,12 @@ impl Scans {
 impl Job {
     async fn run(self, state: &AppState, id: &str, root: &str, mode: &'static str) {
         let _worker = self.scans.worker.lock().await;
-        let mut progress = Progress {
-            running: true,
-            ..Default::default()
-        };
-        let result = scan(state, id, root, mode, &mut progress, |current| {
-            self.scans
-                .entries
-                .lock()
-                .unwrap()
-                .insert(self.key.clone(), current.clone());
+        let mut progress = self.scans.status(&self.key);
+        progress.phase = "discovering";
+        let entries = self.scans.entries.clone();
+        let key = self.key.clone();
+        let result = scan(state, id, root, mode, &mut progress, move |current| {
+            entries.lock().unwrap().insert(key.clone(), current.clone());
         })
         .await;
         if let Err(status) = result {
@@ -80,6 +121,8 @@ impl Job {
             });
         }
         progress.running = false;
+        progress.phase = "finished";
+        progress.check_until = None;
         self.scans
             .entries
             .lock()
@@ -115,7 +158,7 @@ pub async fn start_scan(
     let key = key(&state, &user, &root).await?;
     let mode = policy::mode(policy::configured(&state.pool).await?.as_deref());
     let progress = match state.picture_scans.claim(key.clone()) {
-        Err(existing) => existing,
+        Err(_) => state.picture_scans.status(&key),
         Ok(job) => {
             let status = state.picture_scans.status(&key);
             tokio::spawn(async move { job.run(&state, &user.user_id, &root, mode).await });

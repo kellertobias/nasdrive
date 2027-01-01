@@ -135,6 +135,55 @@ async function run() {
     await modal.getByText("No photos or videos found in _import.").waitFor();
     assert.ok(await scan.isEnabled());
     console.log("Manual file system scan and progress passed");
+    await button("Close import").click();
+    // Simulate a scan started on the server while the import dialog is closed.
+    let scanState = { id:"batch",root:"Photos",running:true,phase:"checking",check_seconds:37,
+      total:100,imported:0,failed:0,retained:0,deferred:0,error:null };
+    let otherJobs = [];
+    const jobStatus = (r) => r.fulfill({ json:{jobs: otherJobs, picture_scan:scanState} });
+    await page.route("**/api/transfer-jobs",jobStatus);
+    await page.reload();
+    const operations = page.getByRole("button", {name:/File operation details/});
+    await operations.getByText("Checking transfers").waitFor();
+    await operations.click();
+    const progress = page.getByRole("menu").getByRole("progressbar", { name: "Pictures scan" });
+    await progress.waitFor();
+    assert.equal(await progress.getAttribute("aria-valuenow"), null);
+    scanState = {...scanState,phase:"importing",imported:38,failed:1,deferred:2,retained:1};
+    await page.locator('.file-operation-menu [role="progressbar"][aria-valuenow="42"]').waitFor();
+    await operations.getByText("42%").waitFor();
+    assert.equal(await page.getByRole("menu").getByRole("button", {name:"Cancel operation"}).count(), 0);
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path: process.env.DRIVE_SCREENSHOT + ".scan-progress.png"});
+    await operations.click();
+    await button("Import").click();
+    assert.ok(await scan.isDisabled());
+    await modal.locator('[role="progressbar"][aria-valuenow="42"]').waitFor();
+    await button("Close import").click();
+    await page.setViewportSize({width:390,height:844});
+    await operations.click();
+    await progress.waitFor();
+    const menuBox = await page.locator(".file-operation-menu").boundingBox();
+    assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= 390);
+    if (process.env.DRIVE_SCREENSHOT)
+      await page.screenshot({path: process.env.DRIVE_SCREENSHOT + ".scan-mobile.png", animations:"disabled"});
+    await page.setViewportSize({width:1280,height:720});
+    otherJobs = [{id:"copy",status:"running",operation:"copy",source_root:"Photos",
+      dest_root:"Photos",paths:["entry.jpg"],dest_path:"folder",created_at:Date.now(),
+      total_entries:2,completed_entries:1,total_bytes:50,transferred_bytes:25}];
+    const cancelCopy = page.getByRole("menu").getByRole("button", {name:"Cancel operation"});
+    await cancelCopy.waitFor();
+    assert.equal(await cancelCopy.count(),1);
+    await progress.waitFor();
+    scanState = {...scanState,running:false,phase:"finished",imported:96};
+    await progress.waitFor({state:"detached"});
+    await cancelCopy.waitFor();
+    await operations.click();
+    otherJobs = [];
+    await operations.waitFor({state:"detached"});
+    await page.unroute("**/api/transfer-jobs",jobStatus);
+    console.log("Scheduled scan, mobile/desktop progress and concurrent copy controls passed");
+    await button("Import").click();
     assert.equal((await drop(32, modal)).duplicate, true);
     await modal.waitFor({state:"hidden"});
     await page.getByText(/1 already in the library/).waitFor();
