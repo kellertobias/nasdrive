@@ -1,3 +1,15 @@
+## [1.13.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.12.0...v1.13.0) (2027-01-01)
+
+### Features
+
+* add Pictures inspector, person portraits, local search indexing and scan estimates ([23ce398](https://git.tokenet.de/opensource/nasfiles/commit/23ce398072bd11b216a59837324af1e22637647f))
+* correct individual face matches and align Pictures with the file sidebar ([08680f1](https://git.tokenet.de/opensource/nasfiles/commit/08680f1c27e30fbbeb9430284183f426dad95bdd))
+* find matching Pictures by EXIF values and camera model ([033411a](https://git.tokenet.de/opensource/nasfiles/commit/033411ac35a7495f4c554b01423482f287f8f490))
+
+### Bug Fixes
+
+* distinguish Darmstadt from Frankfurt and edit person names inline ([b222a17](https://git.tokenet.de/opensource/nasfiles/commit/b222a17001946dfa27527e660eaf3a781e735675))
+
 ## [1.12.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.11.0...v1.12.0) (2027-01-01)
 
 ### Features
