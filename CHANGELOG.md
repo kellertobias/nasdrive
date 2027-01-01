@@ -1,3 +1,9 @@
+## [1.12.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.11.0...v1.12.0) (2027-01-01)
+
+### Features
+
+* show Pictures scans in the file operations progress bar ([8914f4f](https://git.tokenet.de/opensource/nasfiles/commit/8914f4fb7086f8d41ffac146056f33ca09a3a16d))
+
 ## [1.11.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.10.0...v1.11.0) (2027-01-01)
 
 ### Features
