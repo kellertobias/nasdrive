@@ -1,3 +1,9 @@
+## [1.14.2](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.1...v1.14.2) (2027-01-02)
+
+### Bug Fixes
+
+* open picture details without starting a selection ([236b99f](https://git.tokenet.de/opensource/nasfiles/commit/236b99fbd5efc3b1da6c6358ecd0e6ac88a8fe0c))
+
 ## [1.14.1](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.0...v1.14.1) (2027-01-02)
 
 ### Bug Fixes
