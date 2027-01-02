@@ -79,7 +79,9 @@ final class MacLibrary: NSObject, ObservableObject, ASWebAuthenticationPresentat
                     try account.save()
                     self.drive = Drive(account: account)
                     await self.refresh()
-                } catch { self.error = error.localizedDescription }
+                } catch {
+                    self.error = Self.connectionMessage(error)
+                }
             }
         }
         browser?.presentationContextProvider = self
@@ -88,6 +90,13 @@ final class MacLibrary: NSObject, ObservableObject, ASWebAuthenticationPresentat
             signingIn = false
             error = "Could not open the sign-in window."
         }
+    }
+
+    static func connectionMessage(_ error: Error) -> String {
+        if let network = error as? URLError, network.code == .notConnectedToInternet {
+            return "Your Mac couldn’t reach NASDrive. Check your connection and allow NASDrive in System Settings → Privacy & Security → Local Network. Then start sign-in again."
+        }
+        return error.localizedDescription
     }
 
     private var catalogueFile: URL? { drive?.account.cache.appendingPathComponent("catalogue.json") }
@@ -130,7 +139,10 @@ final class MacLibrary: NSObject, ObservableObject, ASWebAuthenticationPresentat
             }
             if !key.isEmpty && !caching && !importing { updateCache() }
         } catch {
-            if error is URLError { cacheStatus = "Offline · showing cached pictures" }
+            if error is URLError {
+                cacheStatus = Self.connectionMessage(error)
+                if catalogue.photos.isEmpty { self.error = cacheStatus }
+            }
             else { self.error = error.localizedDescription }
         }
     }

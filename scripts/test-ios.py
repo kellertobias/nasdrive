@@ -67,6 +67,10 @@ def smoke(directory):
         _, browser = request("POST", "/auth/local/login", {"username": "testuser", "password": password})
         proof = secrets.token_hex(32)
         challenge = hashlib.sha256(proof.encode()).hexdigest()
+        if os.environ.get("DRIVE_WEB_TEST"):
+            subprocess.run(["node", "scripts/test-device.cjs"], check=True, env={
+                **os.environ,"DRIVE_URL":f"http://{bind}","DRIVE_COOKIE":browser,"DRIVE_CHALLENGE":challenge
+            })
         grant, _ = request("POST", "/api/device/approve", {"challenge": challenge}, browser)
         request("GET", "/api/me", cookie=browser, expected=401)
         body = {"code": json.loads(grant)["code"], "verifier": proof}

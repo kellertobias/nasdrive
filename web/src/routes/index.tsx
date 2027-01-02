@@ -140,44 +140,50 @@ function IndexPage() {
           Only approve if the code shown in NASDrive matches{" "}
           <strong>{device.slice(0, 8).toUpperCase()}</strong>.
         </p>
-        <button
-          className="btn btn-primary"
-          disabled={approving}
-          onClick={async () => {
-            setApproving(true);
-            try {
-              const result = await fetch("/api/device/approve", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-NasFiles-Request": "1",
-                },
-                body: JSON.stringify({ challenge: device }),
-              });
-              if (!result.ok) throw new Error();
-              const { code } = await result.json();
+        <div
+          style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 24 }}
+        >
+          <button
+            type="button"
+            style={buttonStyle}
+            disabled={approving}
+            onClick={async () => {
+              setApproving(true);
+              try {
+                const result = await fetch("/api/device/approve", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-NasFiles-Request": "1",
+                  },
+                  body: JSON.stringify({ challenge: device }),
+                });
+                if (!result.ok) throw new Error();
+                const { code } = await result.json();
+                forgetPairing();
+                location.replace(
+                  "nasdrive-auth://paired?code=" + encodeURIComponent(code),
+                );
+              } catch {
+                setError("Could not connect. Close this window and try again.");
+                setApproving(false);
+              }
+            }}
+          >
+            {approving ? "Connecting…" : "Confirm device sign-in"}
+          </button>
+          <button
+            type="button"
+            style={secondaryButtonStyle}
+            disabled={approving}
+            onClick={() => {
               forgetPairing();
-              location.replace(
-                "nasdrive-auth://paired?code=" + encodeURIComponent(code),
-              );
-            } catch {
-              setError("Could not connect. Close this window and try again.");
-              setApproving(false);
-            }
-          }}
-        >
-          Connect NASDrive
-        </button>{" "}
-        <button
-          className="btn"
-          disabled={approving}
-          onClick={() => {
-            forgetPairing();
-            location.replace("nasdrive-auth://cancel");
-          }}
-        >
-          Cancel
-        </button>
+              location.replace("nasdrive-auth://cancel");
+            }}
+          >
+            Cancel
+          </button>
+        </div>
         {error && <p role="alert">{error}</p>}
       </main>
     );
