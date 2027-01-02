@@ -144,6 +144,8 @@ async fn guard(user: &str, root: &str) -> tokio::sync::MutexGuard<'static, ()> {
         .await
 }
 
+mod duplicates;
+pub use duplicates::review_duplicates;
 mod policy;
 pub use policy::{save_filter, save_types, select, settings, source};
 mod sharing;
@@ -269,7 +271,7 @@ pub async fn list(
     let _guard = guard(owner, &root).await;
     use sqlx::Row;
     let rows=sqlx::query(
-        "SELECT path,tags,original_name,captured,favorite,device,metadata,deleted_at,face_scan,checksum,screenshot,kind_override,content_labels
+        "SELECT path,tags,original_name,captured,favorite,hidden,device,metadata,deleted_at,face_scan,checksum,screenshot,kind_override,content_labels
          FROM photo_library WHERE owner_id=$1 AND root_key=$2
          ORDER BY path DESC,captured DESC,path DESC",
     ).bind(owner).bind(&root).fetch_all(&state.pool).await.map_err(internal)?;
@@ -310,7 +312,7 @@ pub async fn list(
         } else {
             &override_kind
         };
-        let item = json!({"kind":kind,"kindOverride":override_kind,"labels":labels.trim(),"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,
+        let item = json!({"kind":kind,"kindOverride":override_kind,"labels":labels.trim(),"path":path,"tags":tags,"name":name,"captured":captured,"favorite":favorite!=0,"hidden":row.get::<i64,_>("hidden")!=0,
             "device":device,"exif":exif,"deletedAt":removed,"faces":people,"scanned":scan!=0,
             "indexed":indexed || state.config.no_server_side_execution,"checksum":checksum,"visual":visual});
         if removed == 0 {
@@ -378,6 +380,10 @@ pub enum Change {
     Tags {
         path: String,
         tags: String,
+    },
+    Hidden {
+        paths: Vec<String>,
+        value: bool,
     },
     Favorite {
         path: String,
@@ -631,8 +637,8 @@ pub async fn change(
             if !filename(&path)?.starts_with(&hash) {
                 return Err(Status::CONFLICT);
             }
-            sqlx::query("INSERT INTO photo_library(owner_id,root_key,path,checksum) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
-                .bind(user).bind(&root).bind(path).bind(hash).execute(&state.pool).await.map_err(internal)?;
+            sqlx::query("INSERT INTO photo_library(owner_id,root_key,path,checksum,added_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+                .bind(user).bind(&root).bind(path).bind(hash).bind(crate::state::now_ms()).execute(&state.pool).await.map_err(internal)?;
         }
         Change::Tags { path, tags } => {
             if tags.len() > 1024 || tags.chars().any(char::is_control) {
@@ -659,6 +665,20 @@ pub async fn change(
             {
                 return Err(Status::NOT_FOUND);
             }
+        }
+        Change::Hidden { paths, value } => {
+            if paths.is_empty() {
+                return Err(Status::BAD_REQUEST);
+            }
+            let mut tx = state.pool.begin().await.map_err(internal)?;
+            for path in paths {
+                let result = sqlx::query("UPDATE photo_library SET hidden=$1 WHERE owner_id=$2 AND root_key=$3 AND path=$4 AND deleted_at=0")
+                    .bind(i64::from(value)).bind(user).bind(&root).bind(path).execute(&mut *tx).await.map_err(internal)?;
+                if result.rows_affected() != 1 {
+                    return Err(Status::NOT_FOUND);
+                }
+            }
+            tx.commit().await.map_err(internal)?;
         }
         Change::Favorite { path, value } => {
             let result = sqlx::query(

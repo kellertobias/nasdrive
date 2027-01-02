@@ -31,6 +31,7 @@ enum PictureSection: String, CaseIterable {
     case albums = "Albums"
     case map = "Map"
     case favorites = "Favorites"
+    case hidden = "Hidden pictures"
     case duplicates = "Duplicates"
     case deleted = "Recently deleted"
     case people = "People"
@@ -40,6 +41,7 @@ enum PictureSection: String, CaseIterable {
         case .albums: "rectangle.stack"
         case .map: "map"
         case .favorites: "heart"
+        case .hidden: "eye.slash"
         case .duplicates: "square.on.square"
         case .deleted: "trash"
         case .people: "person.2"
@@ -87,6 +89,7 @@ struct Picture: Decodable, Identifiable {
     let name: String
     let captured: String
     let favorite: Bool
+    let hidden: Bool?
     var movie: Bool { path.hasSuffix(".mp4") || path.hasSuffix(".mov") }
     var id: String { path }
     var file: String { String(path.split(separator: "/").last ?? "") }
@@ -186,6 +189,10 @@ extension Drive {
         var req = try request(["api", "photos", root], "POST")
         var body: [String: Any] = fields
         if let value = fields["value"] { body["value"] = value == "true" }
+        if fields["action"] == "hidden", let path = fields["path"] {
+            body["paths"] = [path]
+            body["path"] = nil
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (_, response) = try await Self.transport.data(for: req)
@@ -557,6 +564,8 @@ struct PhotosView: View {
         return source.filter { pic in
             if let matching, !matching.matches(pic) { return false }
             if hiddenKinds.contains(pic.pictureKind) { return false }
+            if section == .pictures && pic.hidden == true { return false }
+            if section == .hidden && pic.hidden != true { return false }
             if section == .albums && album.isEmpty { return false }
             if section == .map && pic.location == nil { return false }
             if section == .people && !(pic.faces?.contains(where: { $0.id == person }) ?? false) {
@@ -667,6 +676,16 @@ struct PhotosView: View {
                 if current != nil {
                     Button("Set album cover", systemImage: "photo") {
                         edit("cover", paths: paths, target: album)
+                    }
+                }
+            }
+            let hide = section != .hidden && picture?.hidden != true
+            Button(hide ? "Hide from camera roll" : "Show in camera roll", systemImage: hide ? "eye.slash" : "eye") {
+                model.change(["action": "hidden", "value": String(hide)], paths: paths) {
+                    selected = []
+                    selecting = false
+                    if section == .hidden && !model.library.photos.contains(where: { $0.hidden == true }) {
+                        show()
                     }
                 }
             }
@@ -794,11 +813,23 @@ struct PhotosView: View {
             .quickLookPreview($preview)
             .overlay { if loading { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
     }
+    private var availableSections: [PictureSection] {
+        let photos = model.library.photos
+        let signatures = photos.map { $0.visual ?? $0.checksum ?? $0.id }
+        return PictureSection.allCases.filter { category in
+            switch category {
+            case .hidden: return photos.contains { $0.hidden == true }
+            case .favorites: return photos.contains { $0.favorite }
+            case .duplicates: return Set(signatures).count < signatures.count
+            default: return true
+            }
+        }
+    }
     private var albumStrip: some View {
         let map = Dictionary(model.library.photos.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                ForEach(PictureSection.allCases, id: \.self) { category in
+                ForEach(availableSections, id: \.self) { category in
                     Button {
                         show(view: category)
                     } label: {

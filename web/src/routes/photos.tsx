@@ -50,6 +50,8 @@ import {
   sections,
   type Section,
   duplicateGroups,
+  visualDistance,
+  availableSections,
   locationOf,
   monthTitle,
   peopleIn,
@@ -220,6 +222,43 @@ function Thumb({
           </span>
         ))}
     </div>
+  );
+}
+
+function Similarity({
+  comparison,
+}: {
+  comparison: { exact: boolean; identical: boolean; distance: number };
+}) {
+  const { exact, identical, distance } = comparison;
+  const label = exact
+    ? "Byte-identical files"
+    : identical
+      ? "Identical pixels"
+      : distance <= 6
+        ? "Similar pictures"
+        : "Different pictures";
+  const fill = identical ? 100 : Math.max(0, 100 - (distance * 100) / 24);
+  return (
+    <span
+      className="picture-similarity"
+      title={label}
+      aria-label={label}
+      role="img"
+    >
+      {exact ? (
+        <Icon name="alertTriangle" size={20} />
+      ) : (
+        <span
+          className="similarity-bar"
+          data-match={
+            identical ? "identical" : distance <= 6 ? "similar" : "different"
+          }
+        >
+          <span style={{ width: fill + "%" }} />
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -402,6 +441,10 @@ function Gallery({
   const albums = section === "albums" && !active,
     peopleIndex = section === "people" && !person;
   const duplicate = section === "duplicates";
+  const navigation = useMemo(
+    () => availableSections(data?.photos),
+    [data?.photos],
+  );
   const groups = useMemo(
     () => (duplicate ? duplicateGroups(data?.photos || []) : []),
     [data, duplicate],
@@ -413,6 +456,8 @@ function Gallery({
       : duplicate
         ? groups.flat()
         : (data?.photos ?? []);
+    if (section === "pictures") items = items.filter((p) => !p.hidden);
+    if (section === "hidden") items = items.filter((p) => p.hidden);
     if (matching) items = items.filter((p) => matchesExif(p, matching));
     if (section === "pictures" && !hidden.length && !search.trim())
       return items.slice().sort(oldestFirst);
@@ -494,6 +539,73 @@ function Gallery({
   const saved = settings?.sources?.some(
     (s) => s.root === sourceRoot && s.path === source,
   );
+  const duplicateCandidates = useMemo(
+    () => groups.map((group) => group.map((p) => p.path)),
+    [groups],
+  );
+  const review = useQuery({
+    queryKey: ["picture-duplicates", root, settings?.mode, duplicateCandidates],
+    enabled: duplicate && duplicateCandidates.length > 0,
+    staleTime: 60000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const matches: { keep: string; other: string; exact: boolean }[] = [];
+      let skipped = 0;
+      // Keep individual requests short for large libraries and stop when
+      // leaving Duplicates. No originals are transferred to the browser.
+      for (let i = 0; i < duplicateCandidates.length; i += 6) {
+        const batch = await apiFetch<{
+          matches: typeof matches;
+          skipped: number;
+        }>(url + "/duplicates", {
+          method: "POST",
+          signal,
+          body: JSON.stringify({ groups: duplicateCandidates.slice(i, i + 6) }),
+        });
+        matches.push(...batch.matches);
+        skipped += batch.skipped;
+      }
+      return { matches, skipped };
+    },
+  });
+  const verified = useMemo(() => {
+    const paths = new Set<string>();
+    for (const match of review.data?.matches ?? []) {
+      if (!match.exact) {
+        paths.add(match.keep);
+        paths.add(match.other);
+      }
+    }
+    return paths;
+  }, [review.data]);
+  const comparisons = useMemo(() => {
+    const result = new Map<
+      string,
+      { exact: boolean; identical: boolean; distance: number }
+    >();
+    const selectedPair =
+      !duplicate && selected.length === 2
+        ? (data?.photos ?? []).filter((p) => selectedPaths.has(p.path))
+        : [];
+    const pairs = selectedPair.length === 2 ? [selectedPair] : groups;
+    for (const group of pairs) {
+      const first = group[0];
+      for (const photo of group) {
+        const reference = photo === first ? group[1] : first;
+        const exact =
+          !!photo.checksum &&
+          group.some(
+            (other) => other !== photo && other.checksum === photo.checksum,
+          );
+        result.set(photo.path, {
+          exact,
+          identical: verified.has(photo.path),
+          distance: visualDistance(photo, reference),
+        });
+      }
+    }
+    return result;
+  }, [groups, verified, duplicate, selected, selectedPaths, data?.photos]);
   const timeline = useMemo(() => {
     // Keep virtual rows on Map, but fill a single grid across all dates.
     if (section === "map")
@@ -502,9 +614,11 @@ function Gallery({
         : [];
     const labels = new Map<string, string>();
     groups.forEach((g, i) => {
-      const match = g.every((t) => t.checksum === g[0].checksum)
+      const match = g.every((t) => t.checksum && t.checksum === g[0].checksum)
         ? "Exact matches"
-        : "Similar pictures";
+        : g.every((t) => verified.has(t.path))
+          ? "Identical content"
+          : "Similar pictures";
       for (const p of g) labels.set(p.path, match + " · " + (i + 1));
     });
     const result = new Map<string, PhotoGroup>();
@@ -534,7 +648,7 @@ function Gallery({
       group.items.push(p);
     }
     return [...result.values()];
-  }, [visible, duplicate, deleted, groups, section, city]);
+  }, [visible, duplicate, deleted, groups, section, city, verified]);
   function show(
     name = "",
     view: Section = name ? "albums" : "pictures",
@@ -821,6 +935,12 @@ function Gallery({
       )}
     </div>
   ));
+  const allHidden =
+    targets.length > 0 &&
+    (item
+      ? item.hidden
+      : data?.photos.filter((p) => p.hidden && selectedPaths.has(p.path))
+          .length === targets.length);
   const actions = deleted ? (
     writable && (
       <>
@@ -934,6 +1054,26 @@ function Gallery({
             }
           >
             Edit tags
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => {
+              const value = !allHidden;
+              void perform(async () => {
+                await change("hidden", { paths: targets, value });
+                setViewer("");
+                if (
+                  !value &&
+                  section === "hidden" &&
+                  data?.photos.every(
+                    (p) => !p.hidden || targets.includes(p.path),
+                  )
+                )
+                  show();
+              });
+            }}
+          >
+            {allHidden ? "Show in camera roll" : "Hide from camera roll"}
           </button>
           {active && (
             <button
@@ -1156,7 +1296,7 @@ function Gallery({
                     </option>
                   )}
                   <option value="pictures">Pictures</option>
-                  {sections.map(([key, label]) => (
+                  {navigation.map(([key, label]) => (
                     <option key={key} value={key}>
                       {label}
                     </option>
@@ -1440,10 +1580,69 @@ function Gallery({
           </div>
         )}
         {duplicate && !!visible.length && (
-          <p className="picture-note">
-            Review similar images before removing any. Exact matches have
-            identical file contents.
-          </p>
+          <div className="duplicate-tools">
+            <span>
+              {review.isFetching
+                ? "Comparing originals…"
+                : review.isError
+                  ? "Could not compare originals"
+                  : (review.data?.matches.length ?? 0) +
+                    " confirmed duplicates"}
+            </span>
+            {review.data?.skipped ? (
+              <small>
+                {review.data.skipped} originals could not be compared
+              </small>
+            ) : null}
+            {review.isError && (
+              <button onClick={() => void review.refetch()}>Retry</button>
+            )}
+            {writable && (
+              <button
+                disabled={
+                  busy || review.isFetching || !review.data?.matches.length
+                }
+                onClick={() =>
+                  setDialog({
+                    label: "Auto-clean duplicates",
+                    hint:
+                      "Move " +
+                      review.data?.matches.length +
+                      " confirmed duplicates to Recently deleted across the library? Similar pictures stay in place.",
+                    submit: async () => {
+                      const removable = new Set(
+                        review.data?.matches.map((match) => match.other),
+                      );
+                      const verifiedGroups = duplicateCandidates.filter(
+                        (group) => group.some((path) => removable.has(path)),
+                      );
+                      const result = await apiFetch<{ matches: unknown[] }>(
+                        url + "/duplicates",
+                        {
+                          method: "POST",
+                          body: JSON.stringify({
+                            groups: verifiedGroups,
+                            clean: true,
+                          }),
+                        },
+                      );
+                      if (
+                        result.matches.length ===
+                        groups.flat().length - groups.length
+                      )
+                        show();
+                      setNotice(
+                        result.matches.length +
+                          " duplicates moved to Recently deleted.",
+                      );
+                    },
+                  })
+                }
+              >
+                Auto-clean duplicates
+              </button>
+            )}
+          </div>
         )}
         {city && cities.failed ? (
           <p role="alert">Could not load cities.</p>
@@ -1555,6 +1754,9 @@ function Gallery({
                   />
                   {movie(p.path) && <Icon name="video" />}
                 </button>
+                {comparisons.has(p.path) && (
+                  <Similarity comparison={comparisons.get(p.path)!} />
+                )}
                 <input
                   type="checkbox"
                   aria-label={"Select " + title(p)}

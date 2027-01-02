@@ -6,7 +6,7 @@ import { useCityGroups, usePictureSettings } from "../lib/pictureSettings";
 import {
   peopleIn,
   pictureUrl,
-  sections,
+  availableSections,
   type Library,
   type Section,
 } from "../lib/photos";
@@ -32,15 +32,16 @@ export function PicturesNav({
   );
   const { data } = usePictureSettings();
   const root = data?.root;
-  // Share the gallery query. In Files, wait until a branch is opened.
+  // Share the gallery query. In Files, load counts when Pictures opens.
   const library = useQuery({
     queryKey: ["photos", root, data?.mode],
     queryFn: () =>
       apiFetch<Library>("/api/photos/" + encodeURIComponent(root!)),
-    enabled: !select && !!root && open && expanded.length > 0,
+    enabled: !select && !!root && open,
     staleTime: 60000,
   });
   const photos = library.data?.photos;
+  const sections = useMemo(() => availableSections(photos), [photos]);
   const cities = useCityGroups(photos, open && expanded.includes("map"));
   const people = useMemo(
     () =>

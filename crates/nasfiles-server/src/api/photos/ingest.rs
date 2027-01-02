@@ -503,8 +503,8 @@ async fn process(
     drop(temp);
     let mut tx = state.pool.begin().await.map_err(internal)?;
     sqlx::query(
-        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device,screenshot)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+        "INSERT INTO photo_library(owner_id,root_key,path,checksum,original_name,captured,device,screenshot,added_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
          ON CONFLICT(owner_id,root_key,path) DO UPDATE SET
             checksum=excluded.checksum, deleted_at=0,
             screenshot=CASE WHEN excluded.screenshot=1 THEN 1 ELSE photo_library.screenshot END,
@@ -519,6 +519,7 @@ async fn process(
     .bind(captured)
     .bind(device.trim())
     .bind(i64::from(options.screenshot.unwrap_or(false)))
+    .bind(crate::state::now_ms())
     .execute(&mut *tx)
     .await
     .map_err(internal)?;

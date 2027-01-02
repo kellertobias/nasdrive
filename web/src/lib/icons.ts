@@ -157,6 +157,7 @@ export const ICONS = {
   folderSearch: svg(
     '<circle cx="17" cy="17" r="3"/><path d="m21 21-1.5-1.5"/><path d="M11 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v4"/>',
   ),
+  hidden: svg('<path d="M2 2l20 20M9 5.5a11 11 0 0 1 3-.5c6 0 10 7 10 7s-1 2-3 4M6 7c-3 2-4 5-4 5s4 7 10 7a10 10 0 0 0 5-1.5M9 9a4 4 0 0 0 6 6"/>'),
   alertTriangle: svg(
     '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   ),

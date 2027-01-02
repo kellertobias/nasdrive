@@ -167,6 +167,18 @@ def smoke(directory):
         change("register", path=other)
         change("add", name="Trip", path=other)
         change("add", name="Trip", path=other)
+        change("hidden", paths=[path,other],value=True)
+        assert all(p["hidden"] for p in catalogue()["photos"])
+        change("hidden", paths=[path,other],value=False)
+        assert not any(p["hidden"] for p in catalogue()["photos"])
+        compare = route + "/duplicates"
+        review = dict(groups=[[path,other]])
+        matches = json.loads(request("POST",compare,review,device)[0])["matches"]
+        assert matches == [dict(keep=path,other=other,exact=True)], matches
+        request("POST",compare,dict(review,clean=True),device)
+        assert catalogue()["deleted"][0]["path"]==other
+        assert second.read_bytes()==data
+        change("restore",path=other)
         assert set(catalogue()["albums"][1]["paths"]) == {path, other}
         change("trash",path=other)
         assert catalogue()["deleted"][0]["path"]==other

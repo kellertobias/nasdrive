@@ -45,11 +45,13 @@ import {
   monthTitle,
   peopleIn,
   sections,
+  availableSections,
+  visualDistance,
 } from "../src/lib/photos.ts";
 test("Pictures sidebar order and monthly headings", () => {
   assert.deepEqual(
     sections.map((s) => s[1]),
-    ["Albums", "Map", "Favorites", "Duplicates", "Recently deleted", "People"],
+    ["Albums", "Map", "Favorites", "Hidden pictures", "Duplicates", "Recently deleted", "People"],
   );
   assert.equal(monthTitle("2024/01/01"), monthTitle("2024/01/31"));
   assert.notEqual(monthTitle("2024/01/01"), monthTitle("2025/01/01"));
@@ -173,4 +175,15 @@ test("EXIF match uses exact values and camera make with model", () => {
   assert.equal(matchesExif({exif:{Make:"Alpha",Model:"X10"}},camera),false);
   assert.equal(matchesExif({exif:{ISO:"200"}},exifMatch(source,"ISO")),true);
   assert.equal(matchesExif({exif:{}},exifMatch(source,"ISO")),false);
+});
+
+
+test("conditional navigation and near matches are distinct from byte matches", () => {
+  const a = { path: "a", checksum: "one", visual: "1234567890abcdef" };
+  const b = { path: "b", checksum: "two", visual: "1234567890abcdee", hidden: true };
+  const c = { path: "c", checksum: "three", visual: "fedcba0987654321", favorite: true };
+  assert.equal(visualDistance(a,b), 1);
+  assert.deepEqual(duplicateGroups([a,b,c]), [[a,b]]);
+  assert.deepEqual(availableSections([a]).map(s=>s[0]), ["albums","map","deleted","people"]);
+  assert.deepEqual(availableSections([a,b,c]), sections);
 });

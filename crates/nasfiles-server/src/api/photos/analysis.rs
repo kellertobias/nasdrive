@@ -178,7 +178,12 @@ fn signature(bytes: &[u8]) -> Option<String> {
         }
     }
     if !(5..60).contains(&bits.count_ones()) {
-        return None;
+        // Flat images have little edge information. Group equal previews
+        // without treating every solid colour as the same image.
+        return Some(format!(
+            "flat:{}",
+            hex::encode(Sha256::digest(image.to_rgba8().as_raw()))
+        ));
     }
     Some(format!("{bits:016x}"))
 }

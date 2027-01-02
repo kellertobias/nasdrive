@@ -54,6 +54,7 @@ pub async fn run_migrations(pool: &AnyPool) -> anyhow::Result<()> {
         include_str!("../../../migrations/020_picture_inbox_cleanup.sql"),
         include_str!("../../../migrations/021_picture_details.sql"),
         include_str!("../../../migrations/022_picture_types.sql"),
+        include_str!("../../../migrations/023_picture_visibility.sql"),
     ];
 
     for migration_sql in migrations {

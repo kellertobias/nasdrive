@@ -58,6 +58,7 @@ export interface Photo {
   tags: string;
   captured: string;
   favorite: boolean;
+  hidden?: boolean;
 }
 export type ExifMatch = { key: string; value: string; make?: string };
 export function exifMatch(photo: Photo, key: string): ExifMatch {
@@ -164,7 +165,35 @@ export function peopleIn(photos: Photo[]) {
     .sort((a, b) => b.count - a.count)
     .map((g, i) => ({ ...g, label: g.face.name || "Person " + (i + 1) }));
 }
+// Four 16-bit bands. A pair differing by at most six bits must share
+// at least one band with at most one differing bit.
+function fingerprint(visual: string | null) {
+  return visual && /^[a-f0-9]{16}$/i.test(visual)
+    ? [parseInt(visual.slice(0, 8), 16), parseInt(visual.slice(8), 16)]
+    : null;
+}
+
+function bitCount(bits: number) {
+  let count = 0;
+  while (bits) {
+    bits &= bits - 1;
+    count++;
+  }
+  return count;
+}
+
+export function visualDistance(a: Photo, b: Photo) {
+  const x = fingerprint(a.visual),
+    y = fingerprint(b.visual);
+  if (!x || !y) return a.visual && a.visual === b.visual ? 0 : 64;
+  return bitCount(x[0] ^ y[0]) + bitCount(x[1] ^ y[1]);
+}
+
+const groupCache = new WeakMap<Photo[], Photo[][]>();
+
 export function duplicateGroups(photos: Photo[]) {
+  const cached = groupCache.get(photos);
+  if (cached) return cached;
   const groups = new Map<string, Photo[]>();
   const signatures = new Map(
     photos
@@ -178,7 +207,65 @@ export function duplicateGroups(photos: Photo[]) {
     items.push(p);
     groups.set(key, items);
   }
-  return [...groups.values()].filter((g) => g.length > 1);
+  const bands = new Map<number, Photo[][]>();
+  const result: Photo[][] = [];
+  for (const items of groups.values()) {
+    const bits = fingerprint(
+      items[0].visual || signatures.get(items[0].checksum) || null,
+    );
+    if (!bits) {
+      if (items.length > 1) result.push(items);
+      continue;
+    }
+    const keys = [
+      bits[0] >>> 16,
+      bits[0] & 65535,
+      bits[1] >>> 16,
+      bits[1] & 65535,
+    ].map((value, i) => value + i * 65536);
+    let closest: Photo[] | undefined;
+    let distance = 7;
+    for (const band of keys) {
+      for (let bit = -1; bit < 16; bit++) {
+        const bucket = bands.get(bit < 0 ? band : band ^ (1 << bit));
+        if (!bucket) continue;
+        for (const candidate of bucket) {
+          const diff = visualDistance(items[0], candidate[0]);
+          if (diff < distance) {
+            closest = candidate;
+            distance = diff;
+          }
+        }
+      }
+    }
+    if (closest) closest.push(...items);
+    else {
+      result.push(items);
+      for (const band of keys) {
+        const bucket = bands.get(band) ?? [];
+        bucket.push(items);
+        bands.set(band, bucket);
+      }
+    }
+  }
+  const matches = result.filter((g) => g.length > 1);
+  groupCache.set(photos, matches);
+  return matches;
+}
+
+export function availableSections(photos: Photo[] = []) {
+  const favorites = photos.some((p) => p.favorite);
+  const hidden = photos.some((p) => p.hidden);
+  const duplicates = duplicateGroups(photos).length > 0;
+  return sections.filter(([key]) =>
+    key === "favorites"
+      ? favorites
+      : key === "hidden"
+        ? hidden
+        : key === "duplicates"
+          ? duplicates
+          : true,
+  );
 }
 export function monthTitle(date: string, month: "long" | "short" = "long") {
   return new Date(
@@ -193,6 +280,7 @@ export const sections = [
   ["albums", "Albums", "albums"],
   ["map", "Map", "map"],
   ["favorites", "Favorites", "heart"],
+  ["hidden", "Hidden pictures", "hidden"],
   ["duplicates", "Duplicates", "copy"],
   ["deleted", "Recently deleted", "trash"],
   ["people", "People", "people"],

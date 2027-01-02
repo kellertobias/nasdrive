@@ -270,11 +270,27 @@ async function run() {
     await button("Select all").click();
     await page.getByText("1 selected").waitFor();
     await button("Date taken").click();
-    await page.getByLabel("Year", {exact:true}).fill("2022");
-    await page.getByLabel("Year", {exact:true}).press("Enter");
-    await page.getByLabel("Month", {exact:true}).selectOption("9");
+    await button("Year").click();
+    const years = page.getByRole("group", {name:"Years"});
+    const firstYear = await years.locator("button").nth(1).textContent();
+    await button("Earlier years").click();
+    await button("Later years").click();
+    assert.equal(await years.locator("button").nth(1).textContent(), firstYear);
+    while (Number(await years.locator("button").nth(1).textContent()) > 2022)
+      await button("Earlier years").click();
+    while (Number(await years.locator("button").nth(9).textContent()) < 2022)
+      await button("Later years").click();
+    await button("2022").click();
+    await button("Month").click();
+    const months = page.getByRole("group", {name:"Months"});
+    assert.equal(await months.locator("button").count(), 12);
+    await months.locator("button").nth(9).click();
     await button("2022-10-28").click();
+    assert.equal(await button("Image type").evaluate(el=>getComputedStyle(el).justifyContent), "flex-start");
     await button("Image type").click();
+    assert.equal(await button("Generated & exported").evaluate(el=>getComputedStyle(el).justifyContent), "flex-start");
+    for (const row of await page.locator(".picture-field-menu:popover-open > button").all())
+      assert.equal(await row.evaluate(el=>getComputedStyle(el).justifyContent), "flex-start");
     await button("Generated & exported").click();
     await button("Save details").click();
     await button("Save details").waitFor({state:"detached"});
@@ -284,7 +300,13 @@ async function run() {
     await button("Create and add").click();
     await modal.waitFor({state:"hidden"});
     if (process.env.DRIVE_SCREENSHOT) await page.screenshot({path:process.env.DRIVE_SCREENSHOT+".inspector.png"});
-    await button("Clear").click();
+    await button("Hide from camera roll").click();
+    await page.getByRole("link",{name:"Hidden pictures",exact:true}).waitFor();
+    assert.equal(await page.locator(".photos-tile").count(),0);
+    await page.getByRole("link",{name:"Hidden pictures",exact:true}).click();
+    await page.locator(".photos-tile").click();
+    await button("Show in camera roll").click();
+    await page.getByRole("link",{name:"Hidden pictures",exact:true}).waitFor({state:"detached"});
     await button("New album").click();
     await modal.getByRole("textbox").fill("Weekend");
     await button("Save").click();
@@ -417,6 +439,29 @@ async function run() {
       await page.screenshot({
         path: process.env.DRIVE_SCREENSHOT + ".desktop.png",
       });
+    const duplicates = nav.getByRole("link", {name:"Duplicates", exact:true});
+    assert.equal(await duplicates.count(), 0);
+    const originalBytes = require("node:fs").readFileSync("ios/App/Assets.xcassets/AppIcon.appiconset/Icon.png");
+    const larger = Buffer.concat([originalBytes, Buffer.from("extra bytes")]);
+    const added = await page.request.post(library+"/import?name=larger.png", {
+      data:larger, headers:{"X-NasFiles-Request":"1","Content-Type":"application/octet-stream"},
+    });
+    assert.ok(added.ok());
+    await page.reload();
+    await duplicates.click();
+    await page.getByText("1 confirmed duplicates", {exact:true}).waitFor();
+    assert.equal(await page.locator('.similarity-bar[data-match="identical"]').count(), 2);
+    await button("Auto-clean duplicates").click();
+    await modal.getByRole("button",{name:"Auto-clean duplicates"}).click();
+    await duplicates.waitFor({state:"detached"});
+    const cleaned = (await (await page.request.get(library)).json());
+    assert.equal(cleaned.photos[0].name,"larger.png");
+    assert.equal(cleaned.deleted[0].path,original.path);
+    await change("restore", original.path);
+    await change("forget", cleaned.photos[0].path);
+    await page.reload();
+    await tile.waitFor();
+    console.log("Verified identical pixels, larger original kept, duplicate restored and navigation updated");
     if (process.env.DRIVE_GROUP_FILE) {
       await page
         .locator("input[type=file]")

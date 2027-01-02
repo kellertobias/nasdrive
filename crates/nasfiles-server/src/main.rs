@@ -171,6 +171,10 @@ async fn main() -> anyhow::Result<()> {
             "/photos/settings/types",
             axum::routing::put(api::photos::save_types),
         )
+        .route(
+            "/photos/{root}/duplicates",
+            post(api::photos::review_duplicates),
+        )
         .route("/photos/{root}/sources", post(api::photos::source))
         .route(
             "/photos/{root}/filter",

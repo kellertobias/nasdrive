@@ -1538,8 +1538,9 @@
   font-size: 13px;
   color: var(--color-fg-muted);
 }
-.picture-field > button,
-.picture-field-menu > button {
+.photos-layout .picture-field > button:not(aside button),
+.photos-layout .picture-field-menu > button:not(aside button) {
+  justify-content: flex-start;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1575,14 +1576,72 @@
   text-align: center;
   margin-top: 12px;
 }
-.picture-field-menu .picture-days button,
-.picture-field-menu .picture-calendar > div:first-child button {
+.photos-layout .picture-field-menu .picture-days button,
+.photos-layout .picture-field-menu .picture-calendar > div:first-child button {
   padding: 0;
   min-width: 0;
   height: 34px;
   justify-content: center;
 }
-.picture-field-menu button[aria-pressed="true"] {
-  color: white;
+
+.picture-calendar .calendar-options {
+  grid-template-columns: 1fr;
+  overscroll-behavior: contain;
+  margin-top: 6px;
+  gap: 1px;
+}
+.photos-layout .calendar-options button:not(aside button) {
+  padding: 4px 8px;
+  min-height: 28px;
+  border-color: transparent;
+}
+.photos-layout .picture-field-menu button[aria-pressed="true"]:not(aside button) {
+  color: var(--color-accent-fg);
   background: var(--color-accent);
+}
+.picture-calendar button[aria-expanded="true"] {
+  outline: 1px solid var(--color-accent);
+}
+.duplicate-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 13px;
+}
+.duplicate-tools button {
+  margin-left: auto;
+}
+.picture-similarity {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  background: var(--color-bg);
+  padding: 5px;
+  color: #e33838;
+  border-radius: 6px;
+  box-shadow: 0 1px 5px #0003;
+}
+.similarity-bar {
+  display: block;
+  width: 52px;
+  height: 7px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #2caa69;
+}
+.similarity-bar > span {
+  display: block;
+  height: 100%;
+  background: #e6b221;
+}
+.similarity-bar[data-match="identical"] > span {
+  background: #e33838;
+}
+.similarity-bar[data-match="different"] > span {
+  background: #2caa69;
 }
