@@ -1,3 +1,9 @@
+## [1.15.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.2...v1.15.0) (2027-01-02)
+
+### Features
+
+* edit picture selections in batches and configure image types ([474dcdc](https://git.tokenet.de/opensource/nasfiles/commit/474dcdcb3e6c6e39a0d72b828e32da65e60c73a6))
+
 ## [1.14.2](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.1...v1.14.2) (2027-01-02)
 
 ### Bug Fixes
