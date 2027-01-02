@@ -1,3 +1,9 @@
+## [1.14.1](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.0...v1.14.1) (2027-01-02)
+
+### Bug Fixes
+
+* recover visible thumbnails after fast scrolling and validate binary movie trailers ([868ca56](https://git.tokenet.de/opensource/nasfiles/commit/868ca56362fe38849246732c1f36e3906f6242c7))
+
 ## [1.14.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.13.0...v1.14.0) (2027-01-01)
 
 ### Features
