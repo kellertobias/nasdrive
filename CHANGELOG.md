@@ -1,3 +1,17 @@
+## [1.16.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.15.0...v1.16.0) (2027-01-02)
+
+### Features
+
+* add native macOS client with Finder locations, local folder sync and Photos import ([8858c6d](https://git.tokenet.de/opensource/nasfiles/commit/8858c6dbde5f1cbc58e371aeb052e008b38b23fd))
+* automate Developer ID signing and notarization for Mac releases ([d08b60b](https://git.tokenet.de/opensource/nasfiles/commit/d08b60b8a7909094839c09a5126967200b6d190b))
+* hide pictures, review duplicates and improve calendar navigation ([987f56e](https://git.tokenet.de/opensource/nasfiles/commit/987f56e5625c961b91de0d75fb5bda6f19d5725a))
+* retain the offline catalogue and validate Mac preview cache and release packaging ([c845cbc](https://git.tokenet.de/opensource/nasfiles/commit/c845cbc396711839ff883c4ed6aef92af1eb7808))
+
+### Bug Fixes
+
+* style device approval and explain blocked Mac networking ([b1a9dbc](https://git.tokenet.de/opensource/nasfiles/commit/b1a9dbcd7e6e7e8378483c9fad6a37773beebfe4))
+* use fixed-size pixel chunks for duplicate comparisons ([9481e7f](https://git.tokenet.de/opensource/nasfiles/commit/9481e7f770dab9494ecbde0a36ea389157431948))
+
 ## [1.15.0](https://git.tokenet.de/opensource/nasfiles/compare/v1.14.2...v1.15.0) (2027-01-02)
 
 ### Features
