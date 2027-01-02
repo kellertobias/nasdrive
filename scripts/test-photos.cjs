@@ -688,6 +688,7 @@ async function run() {
     console.log("Fast scroll, repeated 503 recovery and thumbnail reuse passed");
     await page.unroute("**/thumbnail?*", busyThumbnail);
     const details = page.getByRole("region", { name: "Picture details", exact: true });
+    const fullWidth = await main.evaluate((el) => el.clientWidth);
     const checkedTiles = page.locator(".photos-grid input:checked");
     await button("Open Image 0").click();
     await details.waitFor();
@@ -708,6 +709,13 @@ async function run() {
     await page.getByText("1 selected", {exact:true}).waitFor();
     assert.equal(await checkedTiles.count(), 1);
     await button("Clear").click();
+    // Closing details resizes the timeline. Let ResizeObserver update the
+    // layout before testing the next scroll's month transition.
+    await page.locator(".picture-selection").waitFor({state:"detached"});
+    await page.waitForFunction((width) =>
+      document.querySelector(".photos-layout main").clientWidth === width, fullWidth);
+    await main.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await atBottom();
     console.log("Inspect without selecting, checkbox, Command and Shift selection passed");
     if (process.env.DRIVE_SCREENSHOT) {
