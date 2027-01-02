@@ -23,19 +23,47 @@ jobs:
       - name: Test cache retention and catalogue decoding
         run: bash macos/Tests/check.sh
       - name: Build and verify the app and Finder extension
+        env:
+          MACOS_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
+          MACOS_BUILD_NUMBER: ${{ github.run_number }}
+          MACOS_SIGN: ${{ startsWith(github.ref, 'refs/tags/v') && vars.MACOS_SIGN || '0' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_APP_PROFILE_BASE64: ${{ secrets.MACOS_APP_PROFILE_BASE64 }}
+          MACOS_EXTENSION_PROFILE_BASE64: ${{ secrets.MACOS_EXTENSION_PROFILE_BASE64 }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           set -eu
-          xcodebuild -project macos/NASDriveMac.xcodeproj -scheme NASDrive \
-            -configuration Release -derivedDataPath "$RUNNER_TEMP/build" \
-            CODE_SIGNING_ALLOWED=NO 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
-          app="$RUNNER_TEMP/build/Build/Products/Release/NASDrive.app"
-          test -x "$app/Contents/MacOS/NASDrive"
-          test -x "$app/Contents/PlugIns/DriveFiles.appex/Contents/MacOS/DriveFiles"
-          ditto -c -k --keepParent "$app" NASDrive-macOS-unsigned.zip
+          export MACOS_VERSION="${MACOS_VERSION#v}"
+          if [[ "$MACOS_SIGN" == 1 ]]; then
+            umask 077
+            secrets="$(mktemp -d)"
+            keychain="$secrets/signing.keychain-db"
+            trap 'security delete-keychain "$keychain" || true; rm -rf "$secrets"' EXIT
+            export APPLE_API_KEY_PATH="$secrets/AuthKey.p8"
+            export MACOS_APP_PROFILE="$secrets/app.provisionprofile"
+            export MACOS_EXTENSION_PROFILE="$secrets/extension.provisionprofile"
+            printf %s "$APPLE_API_KEY_BASE64" | base64 -D > "$APPLE_API_KEY_PATH"
+            printf %s "$MACOS_APP_PROFILE_BASE64" | base64 -D > "$MACOS_APP_PROFILE"
+            printf %s "$MACOS_EXTENSION_PROFILE_BASE64" | base64 -D > "$MACOS_EXTENSION_PROFILE"
+            printf %s "$MACOS_CERTIFICATE_BASE64" | base64 -D > "$secrets/certificate.p12"
+            password=$(openssl rand -hex 32)
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            security list-keychains -d user -s "$keychain"
+            security import "$secrets/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          fi
+          bash macos/release.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NASDrive-macOS-unsigned
-          path: NASDrive-macOS-unsigned.zip
+          name: NASDrive-macOS
+          path: NASDrive-macOS*.zip
           if-no-files-found: error
   attach:
     needs: macos
@@ -46,7 +74,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: NASDrive-macOS-unsigned
+          name: NASDrive-macOS
       - name: Attach to the container release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,7 +82,7 @@ jobs:
           set -eu
           for attempt in $(seq 1 60); do
             if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$GITHUB_REF_NAME" NASDrive-macOS-unsigned.zip --repo "$GITHUB_REPOSITORY" --clobber
+              gh release upload "$GITHUB_REF_NAME" NASDrive-macOS*.zip --repo "$GITHUB_REPOSITORY" --clobber
               exit 0
             fi
             sleep 15

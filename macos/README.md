@@ -24,4 +24,10 @@ For a separate local directory, right-click a writable remote folder in Files an
 
 Run `bash macos/Tests/check.sh` and build the Release scheme in Xcode. Use XcodeGen with `macos/project.yml` to regenerate the project.
 
-The GitHub workflow builds a universal app and embedded extension for version tags and attaches **NASDrive-macOS-unsigned.zip** to the corresponding GitHub release. This is a build artifact. To distribute, select a developer team, provision both bundle identifiers with their shared App Group and Keychain access group, sign the extension and app, then notarize and staple the distribution. Test browser approval, Photos permissions, Finder registration, offline downloads, reconnects and conflicting edits on a signed installation before distributing it.
+The GitHub workflow builds a universal app and embedded extension for version tags. By default it attaches **NASDrive-macOS-unsigned.zip** as a build artifact. Enable the repository variable `MACOS_SIGN=1` for signed, notarized releases. Configure these GitHub Actions secrets first.
+
+- `APPLE_TEAM_ID`, `MACOS_SIGNING_IDENTITY` with the full Developer ID Application name, `MACOS_CERTIFICATE_BASE64` with its PKCS#12 bundle and `MACOS_CERTIFICATE_PASSWORD`.
+- `MACOS_APP_PROFILE_BASE64` and `MACOS_EXTENSION_PROFILE_BASE64` with Developer ID provisioning profiles for `de.tobisk.NASDrive.Mac` and `de.tobisk.NASDrive.Mac.Files`. Both require `group.de.tobisk.NASDrive.Mac` and the team-prefixed shared Keychain group.
+- `APPLE_API_KEY_BASE64` with the App Store Connect private key, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
+
+The signed job verifies profiles, signs the extension before the app, submits for notarization and validates the stapled ticket before publishing **NASDrive-macOS.zip**. For local builds run `bash macos/release.sh`. With `MACOS_SIGN=1`, use the installed signing identity and paths in `MACOS_APP_PROFILE`, `MACOS_EXTENSION_PROFILE` and `APPLE_API_KEY_PATH` instead of encoded files. To distribute, select a developer team, provision both bundle identifiers with their shared App Group and Keychain access group, sign the extension and app, then notarize and staple the distribution. Test browser approval, Photos permissions, Finder registration, offline downloads, reconnects and conflicting edits on a signed installation before distributing it.
