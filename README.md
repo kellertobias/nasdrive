@@ -71,6 +71,10 @@ See the [Pictures guide](docs/photos.md) for setup, import safety and local anal
 
 The screenshots use CC0 photographs of Darmstadt by [Gerda Arendt](https://commons.wikimedia.org/wiki/File:Mathildenh%C3%B6he,_Darmstadt.jpg) and [Wulfnoth15](https://commons.wikimedia.org/wiki/File:Darmstadt_Residenzschloss_09.jpg).
 
+### NASDrive on macOS
+
+The [native Mac client](macos/README.md) uses the same server sign-in flow as iOS, with Finder locations, local folder mappings and Apple Photos import. Configure preview resolution and how long to retain originals in Settings.
+
 ## Quick Start
 
 The fastest production-like setup is Docker Compose with local users:

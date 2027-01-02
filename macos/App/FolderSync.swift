@@ -82,7 +82,10 @@ struct LocalMapping: Codable, Identifiable {
                 if let server, exists, changedLocal && changedRemote {
                     let copy = try await drive.download(parts)
                     defer { try? fm.removeItem(at: copy.deletingLastPathComponent()) }
-                    guard try Self.digest(copy) == hash else { conflicts += 1; continue }
+                    guard try Self.digest(copy) == hash, try await drive.entry(parts).version == server.version else {
+                        conflicts += 1
+                        continue
+                    }
                     history[key] = Version(local: hash!, server: server.version)
                 } else if let server, !exists || changedRemote {
                     let copy = try await drive.download(parts)
@@ -96,7 +99,10 @@ struct LocalMapping: Codable, Identifiable {
                     let staging = folder.appendingPathComponent(".nasdrive-" + UUID().uuidString)
                     defer { try? fm.removeItem(at: staging) }
                     try fm.copyItem(at: copy, to: staging)
-                    if exists { _ = try fm.replaceItemAt(url, withItemAt: staging) }
+                    if exists {
+                        guard try Self.digest(url) == hash else { conflicts += 1; continue }
+                        _ = try fm.replaceItemAt(url, withItemAt: staging)
+                    }
                     else { try fm.moveItem(at: staging, to: url) }
                     history[key] = Version(local: bytes, server: server.version)
                 } else if let hash, server == nil || changedLocal {

@@ -25,10 +25,26 @@ struct Picture: Codable, Identifiable {
     let name: String
     let tags: String
     let favorite: Bool
+    let hidden: Bool?
     let checksum: String?
     let labels: String?
     let faces: [Person]?
+    let exif: [String: Scalar]?
+    let device: String?
     struct Person: Codable { let name: String }
+    struct Scalar: Codable {
+        let text: String
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let number = try? value.decode(Double.self) { text = String(number) }
+            else if let flag = try? value.decode(Bool.self) { text = String(flag) }
+            else { text = try value.decode(String.self) }
+        }
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            try value.encode(text)
+        }
+    }
     var id: String { path }
     var title: String { name.isEmpty ? path : name }
     var date: String {
@@ -167,11 +183,15 @@ struct Pictures: View {
     @State private var album = ""
     @State private var search = ""
     @State private var selected: Picture?
+    @State private var favorites = false
+    @State private var showHidden = false
     var body: some View {
         VStack {
             HStack {
                 Text("Pictures").font(.title2.bold())
                 Spacer()
+                Toggle("Favorites", isOn: $favorites).toggleStyle(.button)
+                Toggle("Hidden", isOn: $showHidden).toggleStyle(.button)
                 Picker("Album", selection: $album) {
                     Text("All pictures").tag("")
                     ForEach(model.catalogue.albums) { Text($0.name).tag($0.name) }
@@ -181,7 +201,10 @@ struct Pictures: View {
                 ContentUnavailableView("Pictures unavailable", systemImage: "photo", description: Text("Choose a Pictures library in your server settings."))
             } else if let cache = model.cache {
                 let paths = model.catalogue.albums.first { $0.name == album }.map { Set($0.paths) }
-                let items = model.catalogue.photos.filter { (paths?.contains($0.path) ?? true) && $0.matches(search) }
+                let items = model.catalogue.photos.filter {
+                    (paths?.contains($0.path) ?? true) && $0.matches(search)
+                        && (!favorites || $0.favorite) && ($0.hidden == true) == showHidden
+                }
                 let groups = Dictionary(grouping: items) { String($0.date.prefix(7)) }
                 ScrollView {
                     LazyVStack(alignment: .leading) {
@@ -245,7 +268,20 @@ struct PhotoDetail: View {
                 Button("Done") { dismiss() }
             }
             Preview(photo: photo, cache: cache, size: size)
-            Text(photo.date + "  " + photo.tags)
+            HStack {
+                Text(photo.date)
+                Text(photo.tags).foregroundStyle(.secondary)
+                Spacer()
+                Text(photo.device ?? "").foregroundStyle(.secondary)
+            }
+            if let names = photo.faces?.map(\.name).filter({ !$0.isEmpty }), !names.isEmpty {
+                Text(names.joined(separator: ", "))
+            }
+            if let latitude = Double(photo.exif?["GPSLatitude"]?.text ?? ""),
+               let longitude = Double(photo.exif?["GPSLongitude"]?.text ?? ""),
+               let url = URL(string: "https://maps.apple.com/?ll=\(latitude),\(longitude)") {
+                Link("Show in Maps", destination: url)
+            }
         }.padding().frame(width: 720, height: 560)
     }
 }

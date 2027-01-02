@@ -20,6 +20,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Test cache retention and catalogue decoding
+        run: bash macos/Tests/check.sh
       - name: Build and verify the app and Finder extension
         run: |
           set -eu
