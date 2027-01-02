@@ -276,6 +276,7 @@ function Gallery({
   const [search, setSearch] = useState("");
   const [selected, updateSelection] = useState<string[]>([]);
   const [previewPath, setPreviewPath] = useState("");
+  const [detailsRevision, setDetailsRevision] = useState(0);
   const anchor = useRef("");
   function setSelected(paths: string[], start = paths[0] ?? "") {
     setPreviewPath("");
@@ -603,7 +604,7 @@ function Gallery({
   }
   const change = (
     action: string,
-    fields: Record<string, string | boolean> = {},
+    fields: Record<string, string | boolean | string[]> = {},
   ) =>
     apiFetch<void>(url, {
       method: "POST",
@@ -869,13 +870,26 @@ function Gallery({
       )}
       {writable && (
         <>
-          {item && (
+          {targets.length > 0 && !deleted && (
             <PictureDetails
-              key={[item.path, item.captured, item.kindOverride].join(":")}
+              key={JSON.stringify([
+                targets,
+                detailsRevision,
+                item?.captured,
+                item?.kindOverride,
+              ])}
+              paths={targets}
               photo={item}
               busy={busy}
               save={(fields) =>
-                void perform(() => edit("details", fields), true)
+                void perform(async () => {
+                  const paths =
+                    fields.kind !== undefined && !fields.date
+                      ? targets.filter((path) => !movie(path))
+                      : targets;
+                  await change("details", { paths, ...fields });
+                  setDetailsRevision((revision) => revision + 1);
+                }, true)
               }
             />
           )}
@@ -1512,7 +1526,8 @@ function Gallery({
                   className="photos-tile"
                   title={title(p)}
                   onDoubleClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                    if (selected.length || e.metaKey || e.ctrlKey || e.shiftKey)
+                      return;
                     setSelected([]);
                     setNotice("");
                     setViewer(p.path);
@@ -1521,6 +1536,7 @@ function Gallery({
                     const additive = e.metaKey || e.ctrlKey;
                     if (e.shiftKey) selectRange(p.path, additive);
                     else if (additive) toggle(p.path, true);
+                    else if (selected.length) toggle(p.path);
                     else if (
                       !e.detail ||
                       (previewPath === p.path &&

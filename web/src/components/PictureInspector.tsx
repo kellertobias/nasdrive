@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  mediaKinds,
-  movie,
-  type Photo,
-  type Album,
-  type peopleIn,
-} from "../lib/photos";
+import { type Photo, type Album, type peopleIn } from "../lib/photos";
 import { captureTime } from "../lib/pictureTimeline";
 import { Portrait } from "./PictureViewer";
 import { Icon } from "./Icon";
@@ -13,68 +7,7 @@ import api from "../api/client";
 
 type Person = ReturnType<typeof peopleIn>[number];
 
-export function PictureDetails({
-  photo,
-  busy,
-  save,
-}: {
-  photo: Photo;
-  busy: boolean;
-  save: (fields: Record<string, string>) => void;
-}) {
-  const date = captureTime(photo).slice(0, 10);
-  const [day, setDay] = useState(date);
-  const [kind, setKind] = useState(photo.kindOverride ?? "");
-  return (
-    <form
-      className="picture-fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const fields: Record<string, string> = {};
-        if (day !== date) fields.date = day;
-        if (kind !== (photo.kindOverride ?? "")) fields.kind = kind;
-        save(fields);
-      }}
-    >
-      <label>
-        Date taken
-        <input
-          type="date"
-          required
-          min="0001-01-01"
-          max="9999-12-31"
-          value={day}
-          onChange={(e) => setDay(e.target.value)}
-        />
-      </label>
-      {!movie(photo.path) && (
-        <label>
-          Image type
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="">
-              Automatic
-              {!photo.kindOverride && photo.kind
-                ? " · " + mediaKinds[photo.kind]
-                : ""}
-            </option>
-            {Object.entries(mediaKinds)
-              .filter(([id]) => id !== "video")
-              .map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-          </select>
-        </label>
-      )}
-      {(date !== day || kind !== (photo.kindOverride ?? "")) && (
-        <button className="primary" disabled={busy}>
-          Save details
-        </button>
-      )}
-    </form>
-  );
-}
+export { PictureDetails } from "./PictureFields";
 
 export function PersonName({
   group,

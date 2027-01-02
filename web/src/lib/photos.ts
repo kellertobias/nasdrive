@@ -5,15 +5,42 @@ export interface Face {
   key?: boolean;
   faceId?: string;
 }
-export const mediaKinds = {
+export const mediaKinds: Record<string, string> = {
   camera: "Camera photos",
   screenshot: "Screenshots",
   generated: "Generated & exported",
   raw: "RAW",
+  drawing: "Technical drawing",
   video: "Videos",
   other: "Other",
 };
-export type MediaKind = keyof typeof mediaKinds;
+export type MediaKind = string;
+export const typeIcons = [
+  "image",
+  "screen",
+  "star",
+  "file",
+  "drawing",
+  "fileType",
+  "fileText",
+  "fileCode",
+  "filePresentation",
+  "calendar",
+] as const;
+export type ImageType = {
+  id: string;
+  label: string;
+  icon: (typeof typeIcons)[number];
+  enabled: boolean;
+};
+export const defaultTypes: ImageType[] = Object.keys(mediaKinds)
+  .filter((id) => id !== "video")
+  .map((id, index) => ({
+    id,
+    label: mediaKinds[id],
+    icon: typeIcons[index],
+    enabled: true,
+  }));
 export interface Photo {
   kind?: MediaKind;
   kindOverride?: string;

@@ -41,6 +41,15 @@ async function run() {
       });
     });
     await page.goto(url + "/profile");
+    await page.locator(".image-types > summary").click();
+    await page.getByLabel("Icon for Technical drawing").click();
+    await page.getByRole("button", {name:"fileCode", exact:true}).click();
+    await page.getByRole("button", {name:"Save image types"}).click();
+    await page.waitForFunction(async () => {
+      const settings = await (await fetch("/api/photos")).json();
+      return settings.imageTypes?.find(t=>t.id==="drawing")?.icon==="fileCode";
+    });
+    await page.locator(".image-types > summary").click();
     await page.getByLabel("Upload device").fill("Test browser");
     await page.getByLabel("Library mode").selectOption("shared");
     await page.getByLabel("Pictures share").selectOption("Photos");
@@ -260,8 +269,13 @@ async function run() {
     await more();
     await button("Select all").click();
     await page.getByText("1 selected").waitFor();
-    await page.getByLabel("Date taken").fill("2022-10-28");
-    await page.getByLabel("Image type").selectOption("generated");
+    await button("Date taken").click();
+    await page.getByLabel("Year", {exact:true}).fill("2022");
+    await page.getByLabel("Year", {exact:true}).press("Enter");
+    await page.getByLabel("Month", {exact:true}).selectOption("9");
+    await button("2022-10-28").click();
+    await button("Image type").click();
+    await button("Generated & exported").click();
     await button("Save details").click();
     await button("Save details").waitFor({state:"detached"});
     await button("Add to album").click();
@@ -533,6 +547,24 @@ async function run() {
         ]);
       await button("Open test.mp4").waitFor();
       assert.equal(await tile.count(), 2);
+      await tile.first().click();
+      await page.locator(".photos-grid input[type=checkbox]").first().check();
+      await tile.last().click();
+      await page.getByText("2 selected", {exact:true}).waitFor();
+      await button("Image type").click();
+      await button("Technical drawing").click();
+      await button("Date taken").click();
+      const day = await page.locator(".picture-days button").first().getAttribute("aria-label");
+      await button(day).click();
+      await button("Save details").click();
+      await button("Save details").waitFor({state:"detached"});
+      const batch = (await (await page.request.get(library)).json()).photos;
+      assert.equal(batch.find(p=>p.name==="test.mp4").captured.slice(0,10),day);
+      assert.equal(batch.find(p=>p.name==="test.mp4").kind,"video");
+      assert.ok(batch.some(p=>p.kind==="drawing" && p.captured.slice(0,10)===day));
+      await button("Clear").click();
+      await page.locator(".picture-selection").waitFor({state:"detached"});
+      console.log("Batch dates and technical drawing applied to mixed media");
       await button("Open test.mp4").dblclick();
       await page.locator(".picture-viewport video[controls]").waitFor();
       await button("Close").click();
@@ -689,6 +721,20 @@ async function run() {
     await page.unroute("**/thumbnail?*", busyThumbnail);
     const details = page.getByRole("region", { name: "Picture details", exact: true });
     const fullWidth = await main.evaluate((el) => el.clientWidth);
+    const waitForFullGrid = async () => {
+      // Closing details resizes the timeline. Let ResizeObserver update the
+      // layout before testing the next scroll's month transition.
+      await page.locator(".picture-selection").waitFor({state:"detached"});
+      await page.waitForFunction((width) =>
+        document.querySelector(".photos-layout main").clientWidth === width, fullWidth);
+      await main.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await atBottom();
+    };
+    const clearDetails = async () => {
+      await button("Clear").click();
+      await waitForFullGrid();
+    };
     const checkedTiles = page.locator(".photos-grid input:checked");
     await button("Open Image 0").click();
     await details.waitFor();
@@ -699,24 +745,27 @@ async function run() {
     await button("Open Image 3").click({modifiers:["Meta"]});
     await page.getByText("2 selected", {exact:true}).waitFor();
     assert.equal(await checkedTiles.count(), 2);
+    await clearDetails();
     await button("Open Image 0").click();
     await details.waitFor();
     await button("Open Image 3").click({modifiers:["Shift"]});
     await page.getByText("4 selected", {exact:true}).waitFor();
     assert.equal(await checkedTiles.count(), 4);
+    await clearDetails();
     await button("Open Image 0").click();
     await page.getByRole("checkbox", {name: "Select Image 1", exact:true}).check();
     await page.getByText("1 selected", {exact:true}).waitFor();
     assert.equal(await checkedTiles.count(), 1);
-    await button("Clear").click();
-    // Closing details resizes the timeline. Let ResizeObserver update the
-    // layout before testing the next scroll's month transition.
-    await page.locator(".picture-selection").waitFor({state:"detached"});
-    await page.waitForFunction((width) =>
-      document.querySelector(".photos-layout main").clientWidth === width, fullWidth);
-    await main.evaluate(() => new Promise(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await atBottom();
+    await button("Open Image 3").click();
+    await page.getByText("2 selected", {exact:true}).waitFor();
+    await button("Open Image 1").click();
+    assert.equal(await checkedTiles.count(), 1);
+    await button("Open Image 3").click();
+    await waitForFullGrid();
+    await button("Open Image 0").click();
+    await details.waitFor();
+    assert.equal(await checkedTiles.count(), 0);
+    await clearDetails();
     console.log("Inspect without selecting, checkbox, Command and Shift selection passed");
     if (process.env.DRIVE_SCREENSHOT) {
       await tile

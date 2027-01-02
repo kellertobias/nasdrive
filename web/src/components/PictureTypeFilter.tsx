@@ -1,11 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { apiFetch } from "../api/client";
-import { mediaKinds, type MediaKind } from "../lib/photos";
-import type { Settings } from "../lib/pictureSettings";
+import { defaultTypes, type MediaKind } from "../lib/photos";
+import { usePictureSettings, type Settings } from "../lib/pictureSettings";
 import { Icon } from "./Icon";
-
-const types = Object.keys(mediaKinds) as MediaKind[];
 
 export function PictureTypeFilter({
   root,
@@ -23,6 +21,11 @@ export function PictureTypeFilter({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
+  const settings = usePictureSettings();
+  const options = settings.data?.imageTypes ?? defaultTypes;
+  const types = [...options.map((t) => t.id), "video"];
+  const labels = new Map(options.map((t) => [t.id, t.label]));
+  labels.set("video", "Videos");
   const same = types.every((k) => hidden.includes(k) === defaults.includes(k));
   const save = useMutation({
     mutationFn: (hiddenKinds: MediaKind[]) =>
@@ -42,7 +45,7 @@ export function PictureTypeFilter({
   });
   const active = hidden.length > 0;
   const summary = active
-    ? "Hidden: " + hidden.map((kind) => mediaKinds[kind]).join(", ")
+    ? "Hidden: " + hidden.map((kind) => labels.get(kind)).join(", ")
     : "All types";
 
   return (
@@ -109,10 +112,13 @@ export function PictureTypeFilter({
                       )
                     }
                   />
-                  {mediaKinds[kind]}
+                  <Icon
+                    name={options.find((t) => t.id === kind)?.icon ?? "video"}
+                  />
+                  {labels.get(kind)}
                 </label>
                 <button
-                  aria-label={"Only " + mediaKinds[kind]}
+                  aria-label={"Only " + labels.get(kind)}
                   disabled={only || save.isPending}
                   onClick={() => change(types.filter((k) => k !== kind))}
                 >

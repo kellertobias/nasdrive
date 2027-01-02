@@ -1,3 +1,4 @@
+import { defaultTypes, typeIcons, type ImageType } from "../lib/photos";
 import { useState } from "react";
 import { apiFetch, type UserInfo } from "../api/client";
 import {
@@ -64,6 +65,19 @@ function Options({
       </header>
       {s.admin ? (
         <>
+          <ImageTypes
+            key={JSON.stringify(s.imageTypes)}
+            initial={s.imageTypes ?? defaultTypes}
+            busy={busy}
+            save={(types) =>
+              run(() =>
+                apiFetch("/api/photos/settings/types", {
+                  method: "PUT",
+                  body: JSON.stringify(types),
+                }),
+              )
+            }
+          />
           <label>
             Library mode{" "}
             <select value={mode} onChange={(e) => setMode(e.target.value)}>
@@ -160,8 +174,8 @@ function Options({
           </label>
           <p>
             Street maps request tiles for the area you view from OpenStreetMap.
-            Photos and filenames stay on your server. Choose Offline to keep
-            map requests local to this browser.
+            Photos and filenames stay on your server. Choose Offline to keep map
+            requests local to this browser.
           </p>
         </>
       )}
@@ -174,11 +188,11 @@ function Options({
               {s.mode === "personal"
                 ? "Personal/Pictures/_import"
                 : (s.root === "~" ? "Personal" : s.root) + "/_import"}
-            </strong>
-            {" "}or its subfolders. The server scans every 15 minutes. Choose
-            Import → Scan file system to start sooner. Files must be unchanged
-            for at least one minute. After verifying the library copy, the server removes the file
-            from this folder. Failed imports stay here.
+            </strong>{" "}
+            or its subfolders. The server scans every 15 minutes. Choose Import
+            → Scan file system to start sooner. Files must be unchanged for at
+            least one minute. After verifying the library copy, the server
+            removes the file from this folder. Failed imports stay here.
           </p>
           <h3>Source folders</h3>
           <p>
@@ -207,5 +221,113 @@ function Options({
       )}
       {error && <p role="alert">{error}</p>}
     </section>
+  );
+}
+
+function ImageTypes({
+  initial,
+  busy,
+  save,
+}: {
+  initial: ImageType[];
+  busy: boolean;
+  save: (types: ImageType[]) => Promise<void>;
+}) {
+  const [types, setTypes] = useState(initial);
+  function update(id: string, fields: Partial<ImageType>) {
+    setTypes((current) =>
+      current.map((t) => (t.id === id ? { ...t, ...fields } : t)),
+    );
+  }
+  const changed = JSON.stringify(types) !== JSON.stringify(initial);
+  const names = types.map((t) => t.label.trim().toLowerCase());
+  const valid =
+    types.some((t) => t.enabled) &&
+    names.every(Boolean) &&
+    new Set(names).size === names.length;
+  return (
+    <details className="image-types">
+      <summary>Image types</summary>
+      <p>
+        Choose the types available for editing. Disabled types keep their
+        existing assignments and filters.
+      </p>
+      {types.map((t) => (
+        <div key={t.id} className="image-type-row">
+          <input
+            type="checkbox"
+            aria-label={"Enable " + t.label}
+            checked={t.enabled}
+            onChange={(e) => update(t.id, { enabled: e.target.checked })}
+          />
+          <input
+            aria-label={"Name for " + t.id}
+            maxLength={48}
+            value={t.label}
+            onChange={(e) => update(t.id, { label: e.target.value })}
+          />
+          <details>
+            <summary aria-label={"Icon for " + t.label}>
+              <Icon name={t.icon} />
+              <Icon name="chevronDown" size={14} />
+            </summary>
+            <div className="type-icons">
+              {typeIcons.map((icon) => (
+                <button
+                  type="button"
+                  key={icon}
+                  title={icon}
+                  aria-label={icon}
+                  aria-pressed={t.icon === icon}
+                  onClick={(e) => {
+                    update(t.id, { icon });
+                    e.currentTarget.closest("details")!.open = false;
+                  }}
+                >
+                  <Icon name={icon} />
+                </button>
+              ))}
+            </div>
+          </details>
+          {!initial.some((old) => old.id === t.id) && (
+            <button
+              aria-label="Remove new type"
+              onClick={() => setTypes(types.filter((old) => old.id !== t.id))}
+            >
+              <Icon name="x" />
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        disabled={busy || types.length >= 32}
+        onClick={() =>
+          setTypes([
+            ...types,
+            {
+              id: "custom-" + crypto.randomUUID().replaceAll("-", ""),
+              label: "",
+              icon: "image",
+              enabled: true,
+            },
+          ])
+        }
+      >
+        Add type
+      </button>
+      <button
+        className="apply"
+        disabled={busy || !changed || !valid}
+        onClick={() => void save(types)}
+      >
+        Save image types
+      </button>
+      {changed && (
+        <button disabled={busy} onClick={() => setTypes(initial)}>
+          Reset
+        </button>
+      )}
+      {!valid && <p>Use unique names and enable at least one type.</p>}
+    </details>
   );
 }

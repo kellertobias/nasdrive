@@ -47,13 +47,14 @@ enum PictureSection: String, CaseIterable {
     }
 }
 enum PictureKind: String, CaseIterable {
-    case camera, screenshot, generated, raw, video, other
+    case camera, screenshot, generated, raw, drawing, video, other
     var title: String {
         switch self {
         case .camera: "Camera photos"
         case .screenshot: "Screenshots"
         case .generated: "Generated & exported"
         case .raw: "RAW"
+        case .drawing: "Technical drawing"
         case .video: "Videos"
         case .other: "Other"
         }

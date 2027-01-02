@@ -40,6 +40,8 @@ export const ICONS = {
   home: svg(
     '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   ),
+  screen: svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M7 21h10"/>'),
+  drawing: svg('<path d="M3 3v18h18L3 3Zm5 10v3h3l-3-3ZM3 8h2M3 12h2M3 16h2M8 21v-2M12 21v-2M16 21v-2"/>'),
   chevronRight: svg('<path d="m9 18 6-6-6-6"/>'),
   chevronDown: svg('<path d="m6 9 6 6 6-6"/>'),
   arrowLeft: svg('<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>'),

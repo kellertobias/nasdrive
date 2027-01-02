@@ -74,3 +74,48 @@
   margin-right: auto;
   overflow-wrap: anywhere;
 }
+.image-types summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.image-type-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 8px;
+}
+.image-type-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-accent);
+}
+.image-type-row details {
+  position: relative;
+}
+.image-type-row summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+}
+.type-icons {
+  position: absolute;
+  right: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(5, 40px);
+  gap: 4px;
+  background: var(--color-bg);
+  box-shadow: 0 8px 32px #0002;
+  padding: 8px;
+  border-radius: 10px;
+}
+.type-icons button[aria-pressed="true"] {
+  color: var(--color-accent);
+  border-color: currentColor;
+}
+.image-types > button {
+  margin: 6px 6px 0 0;
+}

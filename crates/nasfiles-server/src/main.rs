@@ -167,6 +167,10 @@ async fn main() -> anyhow::Result<()> {
             "/photos/{root}/scan",
             get(api::photos::scan_status).post(api::photos::start_scan),
         )
+        .route(
+            "/photos/settings/types",
+            axum::routing::put(api::photos::save_types),
+        )
         .route("/photos/{root}/sources", post(api::photos::source))
         .route(
             "/photos/{root}/filter",

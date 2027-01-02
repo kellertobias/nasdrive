@@ -1,3 +1,4 @@
+import { usePictureSettings } from "../lib/pictureSettings";
 import {
   lazy,
   useEffect,
@@ -123,6 +124,7 @@ export function PictureViewer({
   disabled: boolean;
   children: ReactNode;
 }) {
+  const { data: settings } = usePictureSettings();
   const [zoom, setZoom] = useState(1),
     [angle, rotate] = useState(0),
     [crop, setCrop] = useState(false),
@@ -378,7 +380,14 @@ export function PictureViewer({
             {photo.captured?.replace("T", " ") ||
               photo.path.replace(/^Pictures\//, "").slice(0, 10)}
           </p>
-          {photo.kind && <p>Type · {mediaKinds[photo.kind]}</p>}
+          {photo.kind && (
+            <p>
+              Type ·{" "}
+              {settings?.imageTypes?.find((t) => t.id === photo.kind)?.label ??
+                mediaKinds[photo.kind] ??
+                photo.kind}
+            </p>
+          )}
           <p>Uploaded from {photo.device || "an unknown device"}</p>
           {photo.tags && <p>{photo.tags}</p>}
           {photo.labels && <p>Detected · {photo.labels}</p>}

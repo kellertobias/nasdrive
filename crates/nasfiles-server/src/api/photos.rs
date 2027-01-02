@@ -145,7 +145,7 @@ async fn guard(user: &str, root: &str) -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 mod policy;
-pub use policy::{save_filter, select, settings, source};
+pub use policy::{save_filter, save_types, select, settings, source};
 mod sharing;
 pub use sharing::{album_file, album_files, album_listing, check_album};
 
@@ -367,7 +367,8 @@ pub async fn list(
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Change {
     Details {
-        path: String,
+        path: Option<String>,
+        paths: Option<Vec<String>>,
         date: Option<String>,
         kind: Option<String>,
     },
@@ -502,16 +503,35 @@ pub async fn change(
     let _guard = guard(user, &root).await;
     let dir = album_root(&state, user, &root, true).await?;
     match change {
-        Change::Details { path, date, kind } => {
-            registered(&state, user, &root, &path).await?;
-            if kind.as_deref().is_some_and(|k| {
-                !matches!(
-                    k,
-                    "" | "camera" | "generated" | "screenshot" | "raw" | "other"
-                ) || path.ends_with(".mp4")
-                    || path.ends_with(".mov")
-            }) {
+        Change::Details {
+            path,
+            paths,
+            date,
+            kind,
+        } => {
+            let paths = match (path, paths) {
+                (Some(path), None) => vec![path],
+                (None, Some(paths)) if !paths.is_empty() => paths,
+                _ => return Err(Status::BAD_REQUEST),
+            };
+            if date.is_none() && kind.is_none() {
                 return Err(Status::BAD_REQUEST);
+            }
+            if let Some(value) = &kind {
+                if !value.is_empty()
+                    && !policy::image_types(&state.pool)
+                        .await?
+                        .iter()
+                        .any(|t| t.enabled && t.id == *value)
+                {
+                    return Err(Status::BAD_REQUEST);
+                }
+                if paths
+                    .iter()
+                    .all(|p| p.ends_with(".mp4") || p.ends_with(".mov"))
+                {
+                    return Err(Status::BAD_REQUEST);
+                }
             }
             if let Some(value) = &date {
                 let format = time::macros::format_description!("[year]-[month]-[day]");
@@ -519,8 +539,20 @@ pub async fn change(
                     return Err(Status::BAD_REQUEST);
                 }
             }
-            sqlx::query("UPDATE photo_library SET captured=CASE WHEN CAST($1 AS TEXT) IS NULL THEN captured ELSE CAST($1 AS TEXT) || substr(captured,11) END, kind_override=COALESCE($2,kind_override) WHERE owner_id=$3 AND root_key=$4 AND path=$5")
-                .bind(date).bind(kind).bind(user).bind(&root).bind(&path).execute(&state.pool).await.map_err(internal)?;
+            let mut tx = state.pool.begin().await.map_err(internal)?;
+            for path in paths {
+                let image_kind = if path.ends_with(".mp4") || path.ends_with(".mov") {
+                    None
+                } else {
+                    kind.as_ref()
+                };
+                let result = sqlx::query("UPDATE photo_library SET captured=CASE WHEN CAST($1 AS TEXT) IS NULL THEN captured ELSE CAST($1 AS TEXT) || substr(captured,11) END, kind_override=COALESCE($2,kind_override) WHERE owner_id=$3 AND root_key=$4 AND path=$5 AND deleted_at=0")
+                    .bind(&date).bind(image_kind).bind(user).bind(&root).bind(&path).execute(&mut *tx).await.map_err(internal)?;
+                if result.rows_affected() != 1 {
+                    return Err(Status::NOT_FOUND);
+                }
+            }
+            tx.commit().await.map_err(internal)?;
         }
         Change::Analyze { path } => {
             registered(&state, user, &root, &path).await?;

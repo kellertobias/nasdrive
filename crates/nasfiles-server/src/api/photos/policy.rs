@@ -71,7 +71,7 @@ pub async fn settings(
             .unwrap_or_default();
     Ok(Json(json!({
         "mode":mode, "root":root, "sources":sources, "admin":user.is_admin,
-        "configured":if user.is_admin{policy}else{None}, "hiddenKinds":hidden
+        "configured":if user.is_admin{policy}else{None}, "hiddenKinds":hidden, "imageTypes":image_types(&state.pool).await?
     })))
 }
 
@@ -95,13 +95,15 @@ pub async fn save_filter(
         return Err(Status::FORBIDDEN);
     }
     // Store exclusions so new media types remain visible after upgrades.
-    const KINDS: [&str; 6] = ["camera", "screenshot", "generated", "raw", "video", "other"];
+    let types = image_types(&state.pool).await?;
+    let mut kinds = vec!["video"];
+    kinds.extend(types.iter().map(|t| t.id.as_str()));
     let hidden = filter.hidden_kinds;
-    if hidden.len() >= KINDS.len()
+    if hidden.len() >= kinds.len()
         || hidden
             .iter()
             .enumerate()
-            .any(|(i, k)| !KINDS.contains(&k.as_str()) || hidden[..i].contains(k))
+            .any(|(i, k)| !kinds.contains(&k.as_str()) || hidden[..i].contains(k))
     {
         return Err(Status::BAD_REQUEST);
     }
@@ -220,5 +222,96 @@ pub async fn source(
         sqlx::query("INSERT INTO picture_sources(owner_id,root_key,source_root,source_path) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
           .bind(&user.user_id).bind(root).bind(src.root).bind(src.path).execute(&state.pool).await.map_err(internal)?;
     }
+    Ok(Status::NO_CONTENT)
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct ImageType {
+    pub id: String,
+    label: String,
+    icon: String,
+    pub enabled: bool,
+}
+
+const BUILTINS: [(&str, &str, &str); 6] = [
+    ("camera", "Camera photos", "image"),
+    ("screenshot", "Screenshots", "screen"),
+    ("generated", "Generated & exported", "star"),
+    ("raw", "RAW", "file"),
+    ("drawing", "Technical drawing", "drawing"),
+    ("other", "Other", "fileType"),
+];
+
+pub(super) async fn image_types(pool: &AnyPool) -> Result<Vec<ImageType>, Status> {
+    let saved = sqlx::query_scalar::<_, String>(
+        "SELECT configuration FROM picture_types WHERE singleton=1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?;
+    if let Some(value) = saved {
+        return serde_json::from_str(&value).map_err(internal);
+    }
+    Ok(BUILTINS
+        .iter()
+        .map(|(id, label, icon)| ImageType {
+            id: id.to_string(),
+            label: label.to_string(),
+            icon: icon.to_string(),
+            enabled: true,
+        })
+        .collect())
+}
+
+pub async fn save_types(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Json(mut types): Json<Vec<ImageType>>,
+) -> Result<Status, Status> {
+    if !user.is_admin {
+        return Err(Status::FORBIDDEN);
+    }
+    let previous = image_types(&state.pool).await?;
+    if types.len() > 32
+        || !types.iter().any(|t| t.enabled)
+        || previous
+            .iter()
+            .any(|old| !types.iter().any(|t| t.id == old.id))
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    for t in &mut types {
+        t.label = t.label.trim().to_owned();
+    }
+    for (index, t) in types.iter().enumerate() {
+        let custom =
+            t.id.strip_prefix("custom-")
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !(custom || BUILTINS.iter().any(|(id, _, _)| *id == t.id))
+            || t.label.is_empty()
+            || t.label.chars().count() > 48
+            || t.label.chars().any(char::is_control)
+            || !matches!(
+                t.icon.as_str(),
+                "image"
+                    | "screen"
+                    | "star"
+                    | "file"
+                    | "drawing"
+                    | "fileType"
+                    | "fileText"
+                    | "fileCode"
+                    | "filePresentation"
+                    | "calendar"
+            )
+            || types[..index]
+                .iter()
+                .any(|old| old.id == t.id || old.label.to_lowercase() == t.label.to_lowercase())
+        {
+            return Err(Status::BAD_REQUEST);
+        }
+    }
+    sqlx::query("INSERT INTO picture_types(singleton,configuration) VALUES(1,$1) ON CONFLICT(singleton) DO UPDATE SET configuration=excluded.configuration")
+        .bind(serde_json::to_string(&types).map_err(internal)?).execute(&state.pool).await.map_err(internal)?;
     Ok(Status::NO_CONTENT)
 }

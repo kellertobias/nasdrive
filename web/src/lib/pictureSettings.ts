@@ -6,6 +6,7 @@ import {
   type City,
   type Photo,
   type MediaKind,
+  type ImageType,
 } from "./photos";
 export type Source = { root: string; path: string };
 export const mapPreference = "picture-map-style";
@@ -19,6 +20,7 @@ export type Settings = {
   configured: string | null;
   sources: Source[];
   hiddenKinds?: MediaKind[];
+  imageTypes?: ImageType[];
 };
 export function usePictureSettings(enabled = true) {
   return useQuery({

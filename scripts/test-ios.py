@@ -38,7 +38,7 @@ def smoke(directory):
             headers["Authorization"]="Bearer "+bearer
         if cookie:
             headers["Cookie"] = cookie
-        if isinstance(body, dict):
+        if isinstance(body, (dict, list)):
             headers["Content-Type"] = "application/json"
             body = json.dumps(body)
         client = http.client.HTTPConnection(bind, timeout=5)
@@ -110,6 +110,16 @@ def smoke(directory):
         assert edited["captured"][:10]=="2023-04-15" and edited["kind"]=="generated" and edited["path"]==path
         request("POST",route,dict(action="details",path=path,kind=""),device,204)
         request("POST",route,dict(action="details",path=path,date="2024-02-29"),device,204)
+        types_url = "/api/photos/settings/types"
+        types = json.loads(request("GET", "/api/photos", cookie=device)[0])["imageTypes"]
+        drawing = next(t for t in types if t["id"] == "drawing")
+        request("POST", route, dict(action="details", paths=[path, "missing.png"], kind="drawing"), device, 404)
+        assert json.loads(request("GET",route,cookie=device)[0])["photos"][0]["kind"] != "drawing"
+        drawing["enabled"] = False
+        request("PUT", types_url, types, device, 204)
+        request("POST", route, dict(action="details", paths=[path], kind="drawing"), device, 400)
+        drawing["enabled"] = True
+        request("PUT", types_url, types, device, 204)
         filter_url = route + "/filter"
         request("PUT", filter_url, {"hiddenKinds": ["screenshot"]}, device, 204)
         server.terminate()
@@ -135,6 +145,7 @@ def smoke(directory):
             "folder_permissions":{"Photos":{"read":True,"write":False,"share":False}}
         },device)[0])
         _, reader_cookie = request("POST","/auth/local/login",{"username":"viewer","has_home":True,"password":reader["password"]})
+        request("PUT", types_url, types, reader_cookie, 403)
         private=json.loads(request("GET",route,cookie=reader_cookie)[0])
         assert all(private[key]==[] for key in ["photos","albums","deleted"])
         assert json.loads(request("GET","/api/photos",cookie=reader_cookie)[0])["root"] is None
@@ -298,7 +309,7 @@ def smoke(directory):
         # View preferences belong to the authenticated reader, never the shared owner.
         request("PUT", filter_url, {"hiddenKinds": ["other", "screenshot"]}, reader_cookie, 204)
         assert hidden(reader_cookie) == ["other", "screenshot"] and not hidden(device)
-        for bad in [["bogus"], ["raw", "raw"], ["camera","screenshot","generated","raw","video","other"]]:
+        for bad in [["bogus"], ["raw", "raw"], [t["id"] for t in types] + ["video"]]:
             request("PUT", filter_url, {"hiddenKinds": bad}, reader_cookie, 400)
         request("PUT", filter_url, {"hiddenKinds": []}, outside, 403)
         assert hidden(reader_cookie) == ["other", "screenshot"]
