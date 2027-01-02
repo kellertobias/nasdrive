@@ -274,17 +274,29 @@ function Gallery({
     setViewer("");
   }
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, updateSelection] = useState<string[]>([]);
+  const [previewPath, setPreviewPath] = useState("");
+  const anchor = useRef("");
+  function setSelected(paths: string[], start = paths[0] ?? "") {
+    setPreviewPath("");
+    anchor.current = start;
+    updateSelection(paths);
+  }
+  function inspect(path: string) {
+    updateSelection([]);
+    anchor.current = path;
+    setPreviewPath(path);
+  }
   // Keep the grid under the pointer until a possible double click has landed.
-  const selecting = selected.length > 0;
+  const hasDetails = !!previewPath || selected.length > 0;
   const [inspecting, setInspecting] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(
-      () => setInspecting(selecting),
-      selecting ? 320 : 0,
+      () => setInspecting(hasDetails),
+      hasDetails ? 320 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [selecting]);
+  }, [hasDetails]);
   const [viewer, setViewer] = useState("");
   useEffect(() => {
     function restoreMap() {
@@ -458,12 +470,12 @@ function Gallery({
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
   const index = viewer ? visible.findIndex((p) => p.path === viewer) : -1;
   const focus = visible[index];
-  const targets = focus ? [focus.path] : selected;
+  const targets = focus ? [focus.path] : previewPath ? [previewPath] : selected;
   const item =
     focus ??
-    (selected.length === 1
+    (targets.length === 1
       ? (deleted ? data?.deleted : data?.photos)?.find(
-          (p) => p.path === selected[0],
+          (p) => p.path === targets[0],
         )
       : undefined);
   const sourceList = useQuery({
@@ -701,9 +713,29 @@ function Gallery({
     });
     setJob(null);
   }
-  function toggle(path: string) {
-    setSelected((s) =>
-      s.includes(path) ? s.filter((v) => v !== path) : [...s, path],
+  function toggle(path: string, includePreview = false) {
+    const current =
+      includePreview && previewPath && previewPath !== path
+        ? [previewPath]
+        : selected;
+    const next = current.includes(path)
+      ? current.filter((value) => value !== path)
+      : [...current, path];
+    setSelected(next, next.includes(path) ? path : next.at(-1));
+  }
+  function selectRange(path: string, additive: boolean) {
+    // Use the display order, including rows outside the virtual viewport.
+    const paths = timeline.flatMap((group) => group.items.map((p) => p.path));
+    const start = paths.indexOf(anchor.current);
+    const end = paths.indexOf(path);
+    if (start < 0 || end < 0) {
+      toggle(path);
+      return;
+    }
+    const range = paths.slice(Math.min(start, end), Math.max(start, end) + 1);
+    setSelected(
+      additive ? [...new Set([...selected, ...range])] : range,
+      anchor.current,
     );
   }
   function newAlbum() {
@@ -712,7 +744,7 @@ function Gallery({
       initial: "",
       submit: async (name) => {
         await change("album", { name });
-        if (targets.length) await edit("add", { name });
+        if (selected.length || focus) await edit("add", { name });
         show(name);
       },
     });
@@ -1479,20 +1511,23 @@ function Gallery({
                 <button
                   className="photos-tile"
                   title={title(p)}
-                  onDoubleClick={() => {
+                  onDoubleClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
                     setSelected([]);
                     setNotice("");
                     setViewer(p.path);
                   }}
                   onClick={(e) => {
-                    if (
+                    const additive = e.metaKey || e.ctrlKey;
+                    if (e.shiftKey) selectRange(p.path, additive);
+                    else if (additive) toggle(p.path, true);
+                    else if (
                       !e.detail ||
-                      window.matchMedia("(pointer:coarse)").matches
-                    ) {
-                      if (!e.detail || selectedPaths.has(p.path))
-                        setViewer(p.path);
-                      else toggle(p.path);
-                    } else if (e.detail === 1) toggle(p.path);
+                      (previewPath === p.path &&
+                        window.matchMedia("(pointer:coarse)").matches)
+                    )
+                      setViewer(p.path);
+                    else if (e.detail === 1) inspect(p.path);
                   }}
                   aria-label={"Open " + title(p)}
                 >
@@ -1532,10 +1567,15 @@ function Gallery({
           </PictureTimeline>
         )}
       </main>
-      {inspecting && selecting && !focus ? (
-        <section className="picture-selection" aria-label="Selection details">
+      {inspecting && hasDetails && !focus ? (
+        <section
+          className="picture-selection"
+          aria-label={previewPath ? "Picture details" : "Selection details"}
+        >
           <header>
-            <strong>{selected.length} selected</strong>
+            <strong>
+              {previewPath ? "Details" : selected.length + " selected"}
+            </strong>
             <button onClick={() => setSelected([])} aria-label="Clear">
               <Icon name="x" />
             </button>
@@ -1544,7 +1584,7 @@ function Gallery({
             <>
               <button
                 className="selection-preview"
-                aria-label="View selected item"
+                aria-label={previewPath ? "Open preview" : "View selected item"}
                 onClick={() => setViewer(item.path)}
               >
                 <Thumb

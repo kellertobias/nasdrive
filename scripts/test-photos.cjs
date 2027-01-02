@@ -687,6 +687,29 @@ async function run() {
     assert.equal(attempts.get(lastPath), 5, "return to cached thumbnail");
     console.log("Fast scroll, repeated 503 recovery and thumbnail reuse passed");
     await page.unroute("**/thumbnail?*", busyThumbnail);
+    const details = page.getByRole("region", { name: "Picture details", exact: true });
+    const checkedTiles = page.locator(".photos-grid input:checked");
+    await button("Open Image 0").click();
+    await details.waitFor();
+    assert.equal(await checkedTiles.count(), 0);
+    await button("Open Image 1").click();
+    await details.getByText("Image 1", { exact: true }).waitFor();
+    assert.equal(await checkedTiles.count(), 0);
+    await button("Open Image 3").click({modifiers:["Meta"]});
+    await page.getByText("2 selected", {exact:true}).waitFor();
+    assert.equal(await checkedTiles.count(), 2);
+    await button("Open Image 0").click();
+    await details.waitFor();
+    await button("Open Image 3").click({modifiers:["Shift"]});
+    await page.getByText("4 selected", {exact:true}).waitFor();
+    assert.equal(await checkedTiles.count(), 4);
+    await button("Open Image 0").click();
+    await page.getByRole("checkbox", {name: "Select Image 1", exact:true}).check();
+    await page.getByText("1 selected", {exact:true}).waitFor();
+    assert.equal(await checkedTiles.count(), 1);
+    await button("Clear").click();
+    await atBottom();
+    console.log("Inspect without selecting, checkbox, Command and Shift selection passed");
     if (process.env.DRIVE_SCREENSHOT) {
       await tile
         .locator("img")
