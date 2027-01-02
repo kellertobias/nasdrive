@@ -61,7 +61,7 @@ fn pixels(file: &FsPath, budget: u64) -> Option<String> {
     hash.update(pixels.height().to_be_bytes());
     let mut bytes = [0; 8192];
     for line in pixels.as_raw().chunks(4096) {
-        for (pair, sample) in bytes.chunks_exact_mut(2).zip(line) {
+        for (pair, sample) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(line) {
             pair.copy_from_slice(&sample.to_be_bytes());
         }
         hash.update(&bytes[..line.len() * 2]);
