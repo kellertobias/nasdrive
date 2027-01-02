@@ -300,6 +300,9 @@ pub async fn list(
         let override_kind: String = row.get("kind_override");
         let labels: String = row.get("content_labels");
         let mut exif: Value = serde_json::from_str(&metadata).unwrap_or_else(|_| json!({}));
+        if let Some(fields) = exif.as_object_mut() {
+            fields.remove("_apple_location");
+        }
         let visual = exif.as_object_mut().and_then(|map| map.remove("visual"));
         let people = faces.remove(&path).unwrap_or_default();
         let indexed = exif
@@ -368,6 +371,13 @@ pub async fn list(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Change {
+    AppleMetadata {
+        path: String,
+        captured: Option<String>,
+        latitude: Option<f64>,
+        longitude: Option<f64>,
+        favorite: bool,
+    },
     Details {
         path: Option<String>,
         paths: Option<Vec<String>>,
@@ -509,6 +519,39 @@ pub async fn change(
     let _guard = guard(user, &root).await;
     let dir = album_root(&state, user, &root, true).await?;
     match change {
+        Change::AppleMetadata {
+            path,
+            captured,
+            latitude,
+            longitude,
+            favorite,
+        } => {
+            registered(&state, user, &root, &path).await?;
+            if let Some(value) = &captured {
+                let format = time::macros::format_description!(
+                    "[year]-[month]-[day]T[hour]:[minute]:[second]"
+                );
+                if value.len() != 19 || time::PrimitiveDateTime::parse(value, format).is_err() {
+                    return Err(Status::BAD_REQUEST);
+                }
+            }
+            let mut metadata: Value = serde_json::from_str(&sqlx::query_scalar::<_,String>(
+                "SELECT metadata FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3")
+                .bind(user).bind(&root).bind(&path).fetch_one(&state.pool).await.map_err(internal)?)
+                .unwrap_or_else(|_| json!({}));
+            match (latitude, longitude) {
+                (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+                    metadata["GPSLatitude"] = json!(lat);
+                    metadata["GPSLongitude"] = json!(lon);
+                    metadata["_apple_location"] = json!(true);
+                }
+                (None, None) => (),
+                _ => return Err(Status::BAD_REQUEST),
+            }
+            sqlx::query("UPDATE photo_library SET captured=COALESCE($1,captured),metadata=$2,favorite=CASE WHEN $3=1 THEN 1 ELSE favorite END WHERE owner_id=$4 AND root_key=$5 AND path=$6")
+                .bind(captured).bind(metadata.to_string()).bind(i64::from(favorite)).bind(user).bind(&root).bind(path)
+                .execute(&state.pool).await.map_err(internal)?;
+        }
         Change::Details {
             path,
             paths,

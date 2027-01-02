@@ -120,6 +120,13 @@ def smoke(directory):
         request("POST", route, dict(action="details", paths=[path], kind="drawing"), device, 400)
         drawing["enabled"] = True
         request("PUT", types_url, types, device, 204)
+        apple = dict(action="apple_metadata",path=path,captured="2024-02-29T11:23:00",latitude=49.87,longitude=8.65,favorite=True)
+        request("POST",route,dict(apple,latitude=95),device,400)
+        request("POST",route,dict(apple,captured="2024-02-30T00:00:00"),device,400)
+        request("POST",route,apple,device,204)
+        item=json.loads(request("GET",route,cookie=device)[0])["photos"][0]
+        assert item["favorite"] and item["captured"]==apple["captured"] and item["exif"]["GPSLatitude"]==49.87
+        assert "_apple_location" not in item["exif"]
         filter_url = route + "/filter"
         request("PUT", filter_url, {"hiddenKinds": ["screenshot"]}, device, 204)
         server.terminate()

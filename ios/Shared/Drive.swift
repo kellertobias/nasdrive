@@ -52,11 +52,20 @@ struct Account: Codable, Equatable {
         return url
     }
     private static var query: [String: Any] {
+        #if os(macOS)
+        return [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: "active",
+            kSecAttrService as String: "NASDrive session",
+            kSecUseDataProtectionKeychain as String: true,
+            kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "DriveKeychain") as! String,
+        ]
+        #else
         [
             kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: "active",
             kSecAttrService as String: "NASDrive session",
             kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "DriveGroup") as! String,
         ]
+        #endif
     }
     static func load() -> Account? {
         var request = query
@@ -112,6 +121,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 struct Drive {
     let account: Account
+    #if os(macOS)
+    var domainID: String? = nil
+    #endif
+    var snapshotURL: URL? {
+        #if os(macOS)
+        if let domainID {
+            return account.snapshots?.deletingLastPathComponent().appendingPathComponent(domainID)
+        }
+        #endif
+        return account.snapshots
+    }
     static let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil

@@ -272,6 +272,22 @@ pub(super) async fn inspect(
     } else {
         metadata(file).await
     };
+    let previous: String = sqlx::query_scalar(
+        "SELECT metadata FROM photo_library WHERE owner_id=$1 AND root_key=$2 AND path=$3",
+    )
+    .bind(user)
+    .bind(root)
+    .bind(path)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(internal)?;
+    if let Ok(existing) = serde_json::from_str::<Value>(&previous)
+        && existing["_apple_location"] == true
+    {
+        for key in ["GPSLatitude", "GPSLongitude", "_apple_location"] {
+            tags[key] = existing[key].clone();
+        }
+    }
     tags["_types"] = json!(1);
     let thumb = preview(state, root, path, file).await;
     let video = path.ends_with(".mp4") || path.ends_with(".mov");

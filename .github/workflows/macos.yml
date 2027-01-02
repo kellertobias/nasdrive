@@ -1,0 +1,61 @@
+name: Build NASDrive for macOS
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "macos/**"
+      - "ios/Shared/Drive.swift"
+      - "ios/Provider/**"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    if: github.server_url == 'https://github.com'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify the app and Finder extension
+        run: |
+          set -eu
+          xcodebuild -project macos/NASDriveMac.xcodeproj -scheme NASDrive \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
+          app="$RUNNER_TEMP/build/Build/Products/Release/NASDrive.app"
+          test -x "$app/Contents/MacOS/NASDrive"
+          test -x "$app/Contents/PlugIns/DriveFiles.appex/Contents/MacOS/DriveFiles"
+          ditto -c -k --keepParent "$app" NASDrive-macOS-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NASDrive-macOS-unsigned
+          path: NASDrive-macOS-unsigned.zip
+          if-no-files-found: error
+  attach:
+    needs: macos
+    if: github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NASDrive-macOS-unsigned
+      - name: Attach to the container release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 60); do
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" NASDrive-macOS-unsigned.zip --repo "$GITHUB_REPOSITORY" --clobber
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "The GitHub release was not created in time" >&2
+          exit 1

@@ -9,10 +9,14 @@ extension NSFileProviderItemIdentifier {
 
 private final class Item: NSObject, NSFileProviderItem {
     let entry: Entry
-    init(_ entry: Entry) { self.entry = entry }
-    var itemIdentifier: ID { entry.parts.isEmpty ? .rootContainer : ID(entry.id) }
+    let base: [String]
+    init(_ entry: Entry, base: [String]) {
+        self.entry = entry
+        self.base = base
+    }
+    var itemIdentifier: ID { entry.parts == base ? .rootContainer : ID(entry.id) }
     var parentItemIdentifier: ID {
-        entry.parts.count < 2 ? .rootContainer : ID(entry.parts.dropLast().joined(separator: "/"))
+        entry.parts.count <= base.count + 1 ? .rootContainer : ID(entry.parts.dropLast().joined(separator: "/"))
     }
     var filename: String { entry.name }
     var contentType: UTType {
@@ -32,7 +36,7 @@ private final class Item: NSObject, NSFileProviderItem {
         if entry.folder { result.insert(.allowsContentEnumerating) }
         if entry.writable {
             result.insert(entry.folder ? .allowsAddingSubItems : .allowsWriting)
-            if entry.parts.count > 1 {
+            if entry.parts.count > max(base.count, 1) {
                 result.formUnion([.allowsDeleting, .allowsRenaming, .allowsReparenting])
             }
         }
@@ -66,23 +70,47 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
     let domain: NSFileProviderDomain
     required init(domain: NSFileProviderDomain) { self.domain = domain }
     func invalidate() {}
+    private var base: [String] {
+        #if os(macOS)
+        return FinderMapping.path(for: domain.identifier.rawValue)
+        #else
+        return []
+        #endif
+    }
+
+    private func path(_ id: ID) throws -> [String] {
+        if id == .rootContainer { return base }
+        guard id.parts.starts(with: base), id.parts.count > base.count,
+              id.parts.allSatisfy(Entry.valid) else { throw DriveError.invalid }
+        return id.parts
+    }
+
     private func client() throws -> Drive {
-        guard let account = Account.load(), account.id == domain.identifier.rawValue else {
+        guard let account = Account.load() else { throw DriveError.session }
+        #if os(macOS)
+        guard FinderMapping.matches(domain.identifier.rawValue, account: account) else { throw DriveError.session }
+        #else
+        guard account.id == domain.identifier.rawValue else {
             throw DriveError.session
         }
+        #endif
+        #if os(macOS)
+        return Drive(account: account, domainID: domain.identifier.rawValue)
+        #else
         return Drive(account: account)
+        #endif
     }
     func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest)
         throws -> NSFileProviderEnumerator
     {
         if containerItemIdentifier == .trashContainer { throw NSFileProviderError(.noSuchItem) }
-        return Folder(client: try client(), id: containerItemIdentifier)
+        return Folder(client: try client(), id: containerItemIdentifier, base: base)
     }
     func item(
         for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) -> Progress {
-        run({ try await Item(self.client().entry(identifier.parts)) }, completionHandler)
+        run({ try await Item(self.client().entry(self.path(identifier)), base: self.base) }, completionHandler)
     }
     func fetchContents(
         for itemIdentifier: NSFileProviderItemIdentifier, version requestedVersion: NSFileProviderItemVersion?,
@@ -90,8 +118,8 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
     ) -> Progress {
         run({ () async throws -> (URL, Item) in
             let drive = try self.client()
-            let entry = try await drive.entry(itemIdentifier.parts)
-            let item = Item(entry)
+            let entry = try await drive.entry(self.path(itemIdentifier))
+            let item = Item(entry, base: self.base)
             if let requestedVersion, requestedVersion.contentVersion != item.itemVersion.contentVersion {
                 throw NSFileProviderError(.cannotSynchronize)
             }
@@ -109,7 +137,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
     ) -> Progress {
         run({
             let drive = try self.client()
-            let parts = itemTemplate.parentItemIdentifier.parts + [itemTemplate.filename]
+            let parts = try self.path(itemTemplate.parentItemIdentifier) + [itemTemplate.filename]
             if itemTemplate.contentType == .folder {
                 _ = try await drive.send(["webdav"] + parts, "MKCOL")
             } else if let url {
@@ -117,7 +145,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
             } else {
                 throw DriveError.invalid
             }
-            return try await Item(drive.entry(parts))
+            return try await Item(drive.entry(parts), base: self.base)
         }) { item, error in completionHandler(item, [], false, error) }
     }
     func modifyItem(
@@ -128,8 +156,9 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
     ) -> Progress {
         run({
             let drive = try self.client()
-            let parts = item.itemIdentifier.parts
-            let destination = item.parentItemIdentifier.parts + [item.filename]
+            guard item.itemIdentifier != .rootContainer else { throw DriveError.invalid }
+            let parts = try self.path(item.itemIdentifier)
+            let destination = try self.path(item.parentItemIdentifier) + [item.filename]
             let previous = try await drive.entry(parts)
             guard Data(previous.version.utf8) == version.contentVersion else {
                 throw NSFileProviderError(.cannotSynchronize)
@@ -139,7 +168,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
                 try await drive.upload(newContents, to: parts, version: previous.version)
             }
             if parts != destination { try await drive.move(parts, to: destination) }
-            return try await Item(drive.entry(destination))
+            return try await Item(drive.entry(destination), base: self.base)
         }) { value, error in completionHandler(value, [], false, error) }
     }
     func deleteItem(
@@ -149,7 +178,8 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
     ) -> Progress {
         run({
             let drive = try self.client()
-            let entry = try await drive.entry(identifier.parts)
+            guard identifier != .rootContainer else { throw DriveError.invalid }
+            let entry = try await drive.entry(self.path(identifier))
             guard Data(entry.version.utf8) == version.contentVersion else {
                 throw NSFileProviderError(.cannotSynchronize)
             }
@@ -158,7 +188,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension {
                     throw NSFileProviderError(.directoryNotEmpty)
                 }
             }
-            _ = try await drive.send(["webdav"] + identifier.parts, "DELETE")
+            _ = try await drive.send(["webdav"] + entry.parts, "DELETE")
         }) { _, error in completionHandler(error) }
     }
 }
@@ -182,11 +212,11 @@ private actor Snapshots {
     }
     typealias Table = [String: History]
     func read(_ drive: Drive) -> Table {
-        guard let url = drive.account.snapshots else { return [:] }
+        guard let url = drive.snapshotURL else { return [:] }
         return (try? JSONDecoder().decode(Table.self, from: Data(contentsOf: url))) ?? [:]
     }
     func save(_ items: [Entry], for id: ID, drive: Drive) throws -> Generation {
-        guard let url = drive.account.snapshots else { throw NSFileProviderError(.cannotSynchronize) }
+        guard let url = drive.snapshotURL else { throw NSFileProviderError(.cannotSynchronize) }
         var table = read(drive)
         let current = table[id.rawValue]?.latest
         if let current, current.items == items { return current }
@@ -203,15 +233,18 @@ private final class Folder: NSObject, NSFileProviderEnumerator {
     let client: Drive
     let id: ID
     private var task: Task<Void, Never>?
-    init(client: Drive, id: ID) {
+    let base: [String]
+    init(client: Drive, id: ID, base: [String]) {
+        self.base = base
         self.client = client
         self.id = id
     }
     func invalidate() { task?.cancel() }
     private func entries(_ key: ID) async throws -> [Entry] {
-        do { return try await client.list(key.parts) } catch DriveError.status(let code)
-            where [403, 404].contains(code)
-        { return [] }
+        let parts = key == .rootContainer ? base : key.parts
+        guard parts.starts(with: base), parts.allSatisfy(Entry.valid) else { throw DriveError.invalid }
+        do { return try await client.list(parts) }
+        catch DriveError.status(404) where key != .rootContainer { return [] }
     }
     private func scan() async throws -> [Entry] {
         if id != .workingSet { return try await entries(id) }
@@ -228,7 +261,7 @@ private final class Folder: NSObject, NSFileProviderEnumerator {
             do {
                 let items = try await scan()
                 _ = try await Snapshots.shared.save(items, for: id, drive: client)
-                observer.didEnumerate(items.map(Item.init))
+                observer.didEnumerate(items.map { Item($0, base: base) })
                 observer.finishEnumerating(upTo: nil)
             } catch { observer.finishEnumeratingWithError(providerError(error)) }
         }
@@ -262,7 +295,7 @@ private final class Folder: NSObject, NSFileProviderEnumerator {
                 let generation = try await Snapshots.shared.save(after, for: id, drive: client)
                 observer.didDeleteItems(
                     withIdentifiers: before.filter { !ids.contains($0.id) }.map { ID($0.id) })
-                observer.didUpdate(after.filter { !old.contains($0) }.map(Item.init))
+                observer.didUpdate(after.filter { !old.contains($0) }.map { Item($0, base: base) })
                 observer.finishEnumeratingChanges(
                     upTo: NSFileProviderSyncAnchor(generation.anchor), moreComing: false)
             } catch { observer.finishEnumeratingWithError(providerError(error)) }
